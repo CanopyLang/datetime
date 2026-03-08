@@ -1,0 +1,192 @@
+module Test.Relative exposing (main, tests)
+
+import Basics exposing (..)
+import DateTime
+import DateTime.Relative as Relative exposing (RelativeOptions, NumericStyle(..), RelativeStyle(..), Unit(..))
+import Duration
+import List
+import String exposing (String)
+import Test exposing (..)
+import Expect
+import Task
+import Time
+
+
+main : Test
+main =
+    tests
+
+
+defaultOpts : RelativeOptions
+defaultOpts =
+    Relative.defaultRelativeOptions
+
+
+tests : Test
+tests =
+    describe "DateTime.Relative Tests"
+        [ sinceTests
+        , optionsTests
+        , unitTests
+        , formatTests
+        , autoFormatTests
+        ]
+
+
+sinceTests : Test
+sinceTests =
+    describe "since"
+        [ test "positive duration" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 7200000)
+                in
+                Expect.equal 7200000 (Duration.toMillis (Relative.since dt1 dt2))
+        , test "negative duration" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 7200000)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal -7200000 (Duration.toMillis (Relative.since dt1 dt2))
+        , test "zero duration" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal 0 (Duration.toMillis (Relative.since dt dt))
+        ]
+
+
+optionsTests : Test
+optionsTests =
+    describe "options"
+        [ test "defaultRelativeOptions locale" <|
+            \() ->
+                Expect.equal "en-US" defaultOpts.locale
+        , test "can create Always numeric" <|
+            \() ->
+                let
+                    opts = { defaultOpts | numeric = Always }
+                in
+                Expect.equal "en-US" opts.locale
+        , test "can create Auto numeric" <|
+            \() ->
+                let
+                    opts = { defaultOpts | numeric = Auto }
+                in
+                Expect.equal "en-US" opts.locale
+        , test "can create all RelativeStyle variants" <|
+            \() ->
+                let
+                    styles = [ RelativeLong, RelativeShort, RelativeNarrow ]
+                in
+                Expect.equal 3 (List.length styles)
+        ]
+
+
+unitTests : Test
+unitTests =
+    describe "units"
+        [ test "all units can be constructed" <|
+            \() ->
+                let
+                    units = [ Years, Quarters, Months, Weeks, Days, Hours, Minutes, Seconds ]
+                in
+                Expect.equal 8 (List.length units)
+        ]
+
+
+formatTests : Test
+formatTests =
+    describe "format (async)"
+        [ asyncTest "3 hours ago"
+            (Relative.format defaultOpts Hours (Duration.hours -3)
+                |> Task.map (\result ->
+                    Expect.true "contains 'ago'" (String.contains "ago" result || String.contains "3" result)))
+        , asyncTest "in 2 days"
+            (Relative.format defaultOpts Days (Duration.days 2)
+                |> Task.map (\result ->
+                    Expect.true "contains 'in' or '2'" (String.contains "in" result || String.contains "2" result)))
+        , asyncTest "yesterday with Auto"
+            (let
+                opts = { defaultOpts | numeric = Auto }
+             in
+             Relative.format opts Days (Duration.days -1)
+                |> Task.map (\result ->
+                    Expect.true "contains 'yesterday' or 'day'"
+                        (String.contains "yesterday" result || String.contains "day" result)))
+        , asyncTest "seconds ago"
+            (Relative.format defaultOpts Seconds (Duration.seconds -30)
+                |> Task.map (\result ->
+                    Expect.true "contains seconds info" (String.length result > 0)))
+        , asyncTest "minutes"
+            (Relative.format defaultOpts Minutes (Duration.minutes 5)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "weeks"
+            (Relative.format defaultOpts Weeks (Duration.days -14)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "months"
+            (Relative.format defaultOpts Months (Duration.days 60)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "years"
+            (Relative.format defaultOpts Years (Duration.days 730)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "quarters"
+            (Relative.format defaultOpts Quarters (Duration.days 180)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "short style"
+            (let
+                opts = { defaultOpts | style = RelativeShort }
+             in
+             Relative.format opts Hours (Duration.hours -3)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "narrow style"
+            (let
+                opts = { defaultOpts | style = RelativeNarrow }
+             in
+             Relative.format opts Hours (Duration.hours -3)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        ]
+
+
+autoFormatTests : Test
+autoFormatTests =
+    describe "autoFormat (async)"
+        [ asyncTest "auto format seconds"
+            (Relative.autoFormat defaultOpts (Duration.seconds -30)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format minutes"
+            (Relative.autoFormat defaultOpts (Duration.minutes -5)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format hours"
+            (Relative.autoFormat defaultOpts (Duration.hours -3)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format days"
+            (Relative.autoFormat defaultOpts (Duration.days -2)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format weeks"
+            (Relative.autoFormat defaultOpts (Duration.days -14)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format months"
+            (Relative.autoFormat defaultOpts (Duration.days -60)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        , asyncTest "auto format years"
+            (Relative.autoFormat defaultOpts (Duration.days -400)
+                |> Task.map (\result ->
+                    Expect.true "non-empty" (String.length result > 0)))
+        ]

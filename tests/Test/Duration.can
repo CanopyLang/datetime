@@ -1,0 +1,237 @@
+module Test.Duration exposing (main, tests)
+
+import Basics exposing (..)
+import Duration
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "Duration Tests"
+        [ createTests
+        , convertTests
+        , componentTests
+        , arithmeticTests
+        , compareTests
+        , scaleTests
+        ]
+
+
+createTests : Test
+createTests =
+    describe "create"
+        [ test "fromMillis" <|
+            \() ->
+                Expect.equal 1000 (Duration.toMillis (Duration.fromMillis 1000))
+        , test "days" <|
+            \() ->
+                Expect.equal 86400000 (Duration.toMillis (Duration.days 1))
+        , test "hours" <|
+            \() ->
+                Expect.equal 3600000 (Duration.toMillis (Duration.hours 1))
+        , test "minutes" <|
+            \() ->
+                Expect.equal 60000 (Duration.toMillis (Duration.minutes 1))
+        , test "seconds" <|
+            \() ->
+                Expect.equal 1000 (Duration.toMillis (Duration.seconds 1))
+        , test "milliseconds" <|
+            \() ->
+                Expect.equal 500 (Duration.toMillis (Duration.milliseconds 500))
+        , test "fromComponents" <|
+            \() ->
+                let
+                    d = Duration.fromComponents
+                            { days = 1
+                            , hours = 2
+                            , minutes = 30
+                            , seconds = 15
+                            , milliseconds = 500
+                            }
+                    expected = 86400000 + 7200000 + 1800000 + 15000 + 500
+                in
+                Expect.equal expected (Duration.toMillis d)
+        , test "fromComponents all zeros" <|
+            \() ->
+                Expect.equal 0 (Duration.toMillis (Duration.fromComponents
+                    { days = 0, hours = 0, minutes = 0, seconds = 0, milliseconds = 0 }))
+        , test "negative days" <|
+            \() ->
+                Expect.equal -86400000 (Duration.toMillis (Duration.days -1))
+        ]
+
+
+convertTests : Test
+convertTests =
+    describe "convert"
+        [ test "toSeconds" <|
+            \() ->
+                Expect.equal 120 (Duration.toSeconds (Duration.minutes 2))
+        , test "toMinutes" <|
+            \() ->
+                Expect.equal 120 (Duration.toMinutes (Duration.hours 2))
+        , test "toHours" <|
+            \() ->
+                Expect.equal 24 (Duration.toHours (Duration.days 1))
+        , test "toDays" <|
+            \() ->
+                Expect.equal 2 (Duration.toDays (Duration.hours 48))
+        , test "toSeconds truncates" <|
+            \() ->
+                Expect.equal 1 (Duration.toSeconds (Duration.milliseconds 1500))
+        , test "toDays truncates" <|
+            \() ->
+                Expect.equal 0 (Duration.toDays (Duration.hours 23))
+        ]
+
+
+componentTests : Test
+componentTests =
+    describe "toComponents"
+        [ test "1 day 1 hour 1 min 1 sec 1 ms - days" <|
+            \() ->
+                Expect.equal 1 (Duration.toComponents (Duration.fromMillis 90061001)).days
+        , test "1 day 1 hour 1 min 1 sec 1 ms - hours" <|
+            \() ->
+                Expect.equal 1 (Duration.toComponents (Duration.fromMillis 90061001)).hours
+        , test "1 day 1 hour 1 min 1 sec 1 ms - minutes" <|
+            \() ->
+                Expect.equal 1 (Duration.toComponents (Duration.fromMillis 90061001)).minutes
+        , test "1 day 1 hour 1 min 1 sec 1 ms - seconds" <|
+            \() ->
+                Expect.equal 1 (Duration.toComponents (Duration.fromMillis 90061001)).seconds
+        , test "1 day 1 hour 1 min 1 sec 1 ms - milliseconds" <|
+            \() ->
+                Expect.equal 1 (Duration.toComponents (Duration.fromMillis 90061001)).milliseconds
+        , test "zero duration days" <|
+            \() ->
+                Expect.equal 0 (Duration.toComponents (Duration.fromMillis 0)).days
+        , test "zero duration hours" <|
+            \() ->
+                Expect.equal 0 (Duration.toComponents (Duration.fromMillis 0)).hours
+        , test "zero duration minutes" <|
+            \() ->
+                Expect.equal 0 (Duration.toComponents (Duration.fromMillis 0)).minutes
+        , test "zero duration seconds" <|
+            \() ->
+                Expect.equal 0 (Duration.toComponents (Duration.fromMillis 0)).seconds
+        , test "zero duration milliseconds" <|
+            \() ->
+                Expect.equal 0 (Duration.toComponents (Duration.fromMillis 0)).milliseconds
+        , test "negative duration days" <|
+            \() ->
+                Expect.equal -1 (Duration.toComponents (Duration.fromMillis -90061001)).days
+        , test "negative duration hours" <|
+            \() ->
+                Expect.equal -1 (Duration.toComponents (Duration.fromMillis -90061001)).hours
+        , test "negative duration minutes" <|
+            \() ->
+                Expect.equal -1 (Duration.toComponents (Duration.fromMillis -90061001)).minutes
+        , test "negative duration seconds" <|
+            \() ->
+                Expect.equal -1 (Duration.toComponents (Duration.fromMillis -90061001)).seconds
+        , test "negative duration milliseconds" <|
+            \() ->
+                Expect.equal -1 (Duration.toComponents (Duration.fromMillis -90061001)).milliseconds
+        , test "exact hours" <|
+            \() ->
+                let
+                    c = Duration.toComponents (Duration.hours 3)
+                in
+                Expect.equal ( c.days, c.hours ) ( 0, 3 )
+        , test "exact hours minutes" <|
+            \() ->
+                let
+                    c = Duration.toComponents (Duration.hours 3)
+                in
+                Expect.equal ( c.minutes, c.seconds ) ( 0, 0 )
+        , test "999 milliseconds" <|
+            \() ->
+                Expect.equal 999 (Duration.toComponents (Duration.milliseconds 999)).milliseconds
+        ]
+
+
+arithmeticTests : Test
+arithmeticTests =
+    describe "arithmetic"
+        [ test "add" <|
+            \() ->
+                Expect.equal
+                    (Duration.toMillis (Duration.hours 3))
+                    (Duration.toMillis (Duration.add (Duration.hours 1) (Duration.hours 2)))
+        , test "subtract" <|
+            \() ->
+                Expect.equal
+                    (Duration.toMillis (Duration.hours 1))
+                    (Duration.toMillis (Duration.subtract (Duration.hours 3) (Duration.hours 2)))
+        , test "negate" <|
+            \() ->
+                Expect.equal -3600000 (Duration.toMillis (Duration.negate (Duration.hours 1)))
+        , test "negate negative" <|
+            \() ->
+                Expect.equal 3600000 (Duration.toMillis (Duration.negate (Duration.hours -1)))
+        , test "abs positive" <|
+            \() ->
+                Expect.equal 3600000 (Duration.toMillis (Duration.abs (Duration.hours 1)))
+        , test "abs negative" <|
+            \() ->
+                Expect.equal 3600000 (Duration.toMillis (Duration.abs (Duration.hours -1)))
+        , test "abs zero" <|
+            \() ->
+                Expect.equal 0 (Duration.toMillis (Duration.abs (Duration.fromMillis 0)))
+        ]
+
+
+compareTests : Test
+compareTests =
+    describe "compare"
+        [ test "LT" <|
+            \() ->
+                Expect.equal LT (Duration.compare (Duration.hours 1) (Duration.hours 2))
+        , test "GT" <|
+            \() ->
+                Expect.equal GT (Duration.compare (Duration.hours 2) (Duration.hours 1))
+        , test "EQ" <|
+            \() ->
+                Expect.equal EQ (Duration.compare (Duration.hours 1) (Duration.minutes 60))
+        , test "isZero true" <|
+            \() ->
+                Expect.true "is zero" (Duration.isZero (Duration.fromMillis 0))
+        , test "isZero false" <|
+            \() ->
+                Expect.false "not zero" (Duration.isZero (Duration.hours 1))
+        , test "isNegative true" <|
+            \() ->
+                Expect.true "is negative" (Duration.isNegative (Duration.hours -1))
+        , test "isNegative false" <|
+            \() ->
+                Expect.false "not negative" (Duration.isNegative (Duration.hours 1))
+        , test "isNegative zero" <|
+            \() ->
+                Expect.false "zero not negative" (Duration.isNegative (Duration.fromMillis 0))
+        ]
+
+
+scaleTests : Test
+scaleTests =
+    describe "scale"
+        [ test "double" <|
+            \() ->
+                Expect.equal
+                    (Duration.toMillis (Duration.hours 6))
+                    (Duration.toMillis (Duration.scale 2 (Duration.hours 3)))
+        , test "scale by 0" <|
+            \() ->
+                Expect.equal 0 (Duration.toMillis (Duration.scale 0 (Duration.hours 5)))
+        , test "scale by negative" <|
+            \() ->
+                Expect.equal
+                    (Duration.toMillis (Duration.hours -3))
+                    (Duration.toMillis (Duration.scale -1 (Duration.hours 3)))
+        ]

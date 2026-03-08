@@ -1,0 +1,796 @@
+module Date exposing
+    ( Date
+    , fromCalendarDate
+    , fromCalendarDateClamped
+    , fromIsoString
+    , fromRataDie
+    , fromPosix
+    , toIsoString
+    , toRataDie
+    , toPosixAtMidnight
+    , year
+    , month
+    , day
+    , weekday
+    , weekOfYear
+    , dayOfYear
+    , isLeapYear
+    , daysInMonth
+    , addDays
+    , addMonths
+    , addYears
+    , diffDays
+    , diffMonths
+    , diffYears
+    , compare
+    , isBefore
+    , isAfter
+    , isBetween
+    , min
+    , max
+    , clamp
+    , range
+    , startOfMonth
+    , endOfMonth
+    , startOfYear
+    , endOfYear
+    , startOfWeek
+    )
+
+
+{-| A calendar date with no time or timezone component.
+
+Internally stored as a Rata Die number (days since 0000-12-31 in the
+proleptic Gregorian calendar), making date arithmetic trivial: adding
+N days is just adding N to the integer.
+
+# Create
+@docs Date, fromCalendarDate, fromCalendarDateClamped, fromIsoString, fromRataDie, fromPosix
+
+# Convert
+@docs toIsoString, toRataDie, toPosixAtMidnight
+
+# Extract
+@docs year, month, day, weekday, weekOfYear, dayOfYear
+
+# Query
+@docs isLeapYear, daysInMonth
+
+# Arithmetic
+@docs addDays, addMonths, addYears
+
+# Difference
+@docs diffDays, diffMonths, diffYears
+
+# Compare
+@docs compare, isBefore, isAfter, isBetween, min, max, clamp
+
+# Ranges
+@docs range
+
+# Boundaries
+@docs startOfMonth, endOfMonth, startOfYear, endOfYear, startOfWeek
+
+-}
+
+
+import Basics exposing (..)
+import Char
+import List
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+import Time
+
+
+{-| A calendar date with no time or timezone component.
+-}
+type Date
+    = RataDie Int
+
+
+
+-- INTERNAL: Rata Die conversion algorithms
+-- Based on Howard Hinnant's civil_from_days / days_from_civil
+
+
+{-| Convert a Rata Die day number to (year, month, day) components. -}
+rataDieToCivil : Int -> { year : Int, month : Int, day : Int }
+rataDieToCivil rd =
+    let
+        z = rd + 719468
+        era = (if z >= 0 then z else z - 146096) // 146097
+        doe = z - era * 146097
+        yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+        y = yoe + era * 400
+        doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+        mp = (5 * doy + 2) // 153
+        d = doy - (153 * mp + 2) // 5 + 1
+        m = mp + (if mp < 10 then 3 else -9)
+    in
+    { year = y + (if m <= 2 then 1 else 0)
+    , month = m
+    , day = d
+    }
+
+
+{-| Convert (year, month, day) to a Rata Die day number. -}
+civilToRataDie : Int -> Int -> Int -> Int
+civilToRataDie y m d =
+    let
+        y2 = if m <= 2 then y - 1 else y
+        era = (if y2 >= 0 then y2 else y2 - 399) // 400
+        yoe = y2 - era * 400
+        mp = if m > 2 then m - 3 else m + 9
+        doy = (153 * mp + 2) // 5 + d - 1
+        doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    in
+    era * 146097 + doe - 719468
+
+
+monthToNumber : Time.Month -> Int
+monthToNumber m =
+    case m of
+        Time.Jan -> 1
+        Time.Feb -> 2
+        Time.Mar -> 3
+        Time.Apr -> 4
+        Time.May -> 5
+        Time.Jun -> 6
+        Time.Jul -> 7
+        Time.Aug -> 8
+        Time.Sep -> 9
+        Time.Oct -> 10
+        Time.Nov -> 11
+        Time.Dec -> 12
+
+
+numberToMonth : Int -> Time.Month
+numberToMonth n =
+    case n of
+        1  -> Time.Jan
+        2  -> Time.Feb
+        3  -> Time.Mar
+        4  -> Time.Apr
+        5  -> Time.May
+        6  -> Time.Jun
+        7  -> Time.Jul
+        8  -> Time.Aug
+        9  -> Time.Sep
+        10 -> Time.Oct
+        11 -> Time.Nov
+        _  -> Time.Dec
+
+
+{-| Check if a given year is a leap year. -}
+isLeapYearInt : Int -> Bool
+isLeapYearInt y =
+    modBy 4 y == 0 && (modBy 100 y /= 0 || modBy 400 y == 0)
+
+
+{-| Get the number of days in a given month of a given year. -}
+daysInMonthInt : Int -> Int -> Int
+daysInMonthInt y m =
+    case m of
+        1  -> 31
+        2  -> if isLeapYearInt y then 29 else 28
+        3  -> 31
+        4  -> 30
+        5  -> 31
+        6  -> 30
+        7  -> 31
+        8  -> 31
+        9  -> 30
+        10 -> 31
+        11 -> 30
+        _  -> 31
+
+
+
+-- CREATE
+
+
+{-| Create a Date from year, month, and day. Returns Nothing if the
+date is invalid (e.g., February 30).
+
+    fromCalendarDate 2026 Time.Mar 8 == Just (...)
+    fromCalendarDate 2026 Time.Feb 29 == Nothing
+
+-}
+fromCalendarDate : Int -> Time.Month -> Int -> Maybe Date
+fromCalendarDate y m d =
+    let
+        mn = monthToNumber m
+        maxDay = daysInMonthInt y mn
+    in
+    if d >= 1 && d <= maxDay then
+        Just (RataDie (civilToRataDie y mn d))
+    else
+        Nothing
+
+
+{-| Create a Date from year, month, and day. Clamps invalid days to
+the nearest valid day (e.g., Feb 31 becomes Feb 28/29).
+
+    fromCalendarDateClamped 2026 Time.Feb 31
+    -- Feb 28, 2026
+
+-}
+fromCalendarDateClamped : Int -> Time.Month -> Int -> Date
+fromCalendarDateClamped y m d =
+    let
+        mn = monthToNumber m
+        maxDay = daysInMonthInt y mn
+        clampedDay = Basics.max 1 (Basics.min d maxDay)
+    in
+    RataDie (civilToRataDie y mn clampedDay)
+
+
+{-| Create a Date from an ISO 8601 date string ("2026-03-08").
+Returns Nothing if the string is not a valid ISO date.
+
+    fromIsoString "2026-03-08" == Just (...)
+    fromIsoString "not-a-date" == Nothing
+
+-}
+fromIsoString : String -> Maybe Date
+fromIsoString str =
+    parseIsoDate str
+
+
+{-| Create a Date from a Rata Die day number.
+
+    fromRataDie 738953  -- some specific date
+
+-}
+fromRataDie : Int -> Date
+fromRataDie rd =
+    RataDie rd
+
+
+{-| Create a Date from a Time.Posix and Time.Zone. Extracts the
+calendar date in the given zone.
+
+    fromPosix Time.utc someTime
+
+-}
+fromPosix : Time.Zone -> Time.Posix -> Date
+fromPosix zone posix =
+    let
+        y = Time.toYear zone posix
+        m = monthToNumber (Time.toMonth zone posix)
+        d = Time.toDay zone posix
+    in
+    RataDie (civilToRataDie y m d)
+
+
+
+-- CONVERT
+
+
+{-| Convert a Date to an ISO 8601 date string ("2026-03-08").
+
+    toIsoString (fromCalendarDateClamped 2026 Time.Mar 8) == "2026-03-08"
+
+-}
+toIsoString : Date -> String
+toIsoString date =
+    let
+        civil = rataDieToCivil (toRataDie date)
+        yStr = padLeft 4 '0' (String.fromInt civil.year)
+        mStr = padLeft 2 '0' (String.fromInt civil.month)
+        dStr = padLeft 2 '0' (String.fromInt civil.day)
+    in
+    yStr ++ "-" ++ mStr ++ "-" ++ dStr
+
+
+{-| Convert a Date to a Rata Die day number.
+
+    toRataDie (fromCalendarDateClamped 2026 Time.Mar 8) -- some integer
+
+-}
+toRataDie : Date -> Int
+toRataDie (RataDie rd) =
+    rd
+
+
+{-| Convert a Date to a Time.Posix at midnight (00:00:00) in UTC.
+Useful when you need to interface with APIs expecting Posix.
+
+    toPosixAtMidnight (fromCalendarDateClamped 2026 Time.Mar 8)
+
+-}
+toPosixAtMidnight : Date -> Time.Posix
+toPosixAtMidnight (RataDie rd) =
+    Time.millisToPosix (rd * 86400000)
+
+
+
+-- EXTRACT
+
+
+{-| Extract the year from a Date.
+
+    year (fromCalendarDateClamped 2026 Time.Mar 8) == 2026
+
+-}
+year : Date -> Int
+year (RataDie rd) =
+    (rataDieToCivil rd).year
+
+
+{-| Extract the month from a Date.
+
+    month (fromCalendarDateClamped 2026 Time.Mar 8) == Time.Mar
+
+-}
+month : Date -> Time.Month
+month (RataDie rd) =
+    numberToMonth (rataDieToCivil rd).month
+
+
+{-| Extract the day of the month from a Date (1-31).
+
+    day (fromCalendarDateClamped 2026 Time.Mar 8) == 8
+
+-}
+day : Date -> Int
+day (RataDie rd) =
+    (rataDieToCivil rd).day
+
+
+{-| Get the day of the week for a Date.
+
+    weekday (fromCalendarDateClamped 2026 Time.Mar 8) == Time.Sun
+
+-}
+weekday : Date -> Time.Weekday
+weekday (RataDie rd) =
+    let
+        -- RD 0 = 1970-01-01 = Thursday
+        -- So modBy 7: 0=Thu, 1=Fri, 2=Sat, 3=Sun, 4=Mon, 5=Tue, 6=Wed
+        dow = modBy 7 rd
+    in
+    case dow of
+        0 -> Time.Thu
+        1 -> Time.Fri
+        2 -> Time.Sat
+        3 -> Time.Sun
+        4 -> Time.Mon
+        5 -> Time.Tue
+        _ -> Time.Wed
+
+
+{-| Get the ISO week number (1-53) for a Date.
+ISO weeks start on Monday. Week 1 is the week containing the first Thursday
+of the year.
+
+    weekOfYear (fromCalendarDateClamped 2026 Time.Jan 1) == 1
+
+-}
+weekOfYear : Date -> Int
+weekOfYear date =
+    let
+        rd = toRataDie date
+        y = year date
+        -- Find the Thursday of the same ISO week
+        -- dayOfWeek: Mon=1 .. Sun=7
+        dow = isoWeekday date
+        thursdayRd = rd + (4 - dow)
+        -- Year of the Thursday determines the ISO year
+        thursdayCivil = rataDieToCivil thursdayRd
+        jan1Rd = civilToRataDie thursdayCivil.year 1 1
+    in
+    (thursdayRd - jan1Rd) // 7 + 1
+
+
+{-| Get the day of the year (1-366) for a Date.
+
+    dayOfYear (fromCalendarDateClamped 2026 Time.Jan 1) == 1
+    dayOfYear (fromCalendarDateClamped 2026 Time.Dec 31) == 365
+
+-}
+dayOfYear : Date -> Int
+dayOfYear date =
+    let
+        rd = toRataDie date
+        y = year date
+        jan1Rd = civilToRataDie y 1 1
+    in
+    rd - jan1Rd + 1
+
+
+{-| ISO weekday: Mon=1 .. Sun=7 -}
+isoWeekday : Date -> Int
+isoWeekday (RataDie rd) =
+    let
+        -- modBy 7 rd: 0=Thu, 1=Fri, 2=Sat, 3=Sun, 4=Mon, 5=Tue, 6=Wed
+        dow = modBy 7 rd
+    in
+    case dow of
+        0 -> 4
+        1 -> 5
+        2 -> 6
+        3 -> 7
+        4 -> 1
+        5 -> 2
+        _ -> 3
+
+
+
+-- QUERY
+
+
+{-| Check if the Date falls in a leap year.
+
+    isLeapYear (fromCalendarDateClamped 2024 Time.Jan 1) == True
+    isLeapYear (fromCalendarDateClamped 2026 Time.Jan 1) == False
+
+-}
+isLeapYear : Date -> Bool
+isLeapYear date =
+    isLeapYearInt (year date)
+
+
+{-| Get the number of days in the Date's month.
+
+    daysInMonth (fromCalendarDateClamped 2026 Time.Mar 1) == 31
+    daysInMonth (fromCalendarDateClamped 2024 Time.Feb 1) == 29
+
+-}
+daysInMonth : Date -> Int
+daysInMonth date =
+    let
+        civil = rataDieToCivil (toRataDie date)
+    in
+    daysInMonthInt civil.year civil.month
+
+
+
+-- ARITHMETIC
+
+
+{-| Add a number of days to a Date.
+
+    addDays 7 (fromCalendarDateClamped 2026 Time.Mar 1)
+    -- Mar 8, 2026
+
+-}
+addDays : Int -> Date -> Date
+addDays n (RataDie rd) =
+    RataDie (rd + n)
+
+
+{-| Add a number of months to a Date. If the resulting day exceeds
+the target month's length, it is clamped (e.g., Jan 31 + 1 month = Feb 28).
+
+    addMonths 1 (fromCalendarDateClamped 2026 Time.Jan 31)
+    -- Feb 28, 2026
+
+-}
+addMonths : Int -> Date -> Date
+addMonths n date =
+    let
+        civil = rataDieToCivil (toRataDie date)
+        totalMonths = (civil.year * 12 + civil.month - 1) + n
+        newYear = totalMonths // 12
+        newMonth = modBy 12 totalMonths + 1
+        maxDay = daysInMonthInt newYear newMonth
+        newDay = Basics.min civil.day maxDay
+    in
+    RataDie (civilToRataDie newYear newMonth newDay)
+
+
+{-| Add a number of years to a Date. Handles Feb 29 in non-leap years
+by clamping to Feb 28.
+
+    addYears 1 (fromCalendarDateClamped 2024 Time.Feb 29)
+    -- Feb 28, 2025
+
+-}
+addYears : Int -> Date -> Date
+addYears n date =
+    addMonths (n * 12) date
+
+
+
+-- DIFFERENCE
+
+
+{-| Calculate the number of days between two Dates.
+Positive if the second Date is after the first.
+
+    diffDays
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+    == 7
+
+-}
+diffDays : Date -> Date -> Int
+diffDays (RataDie rd1) (RataDie rd2) =
+    rd2 - rd1
+
+
+{-| Calculate the number of whole months between two Dates.
+Positive if the second Date is after the first.
+
+    diffMonths
+        (fromCalendarDateClamped 2026 Time.Jan 15)
+        (fromCalendarDateClamped 2026 Time.Apr 15)
+    == 3
+
+-}
+diffMonths : Date -> Date -> Int
+diffMonths date1 date2 =
+    let
+        c1 = rataDieToCivil (toRataDie date1)
+        c2 = rataDieToCivil (toRataDie date2)
+        totalMonths1 = c1.year * 12 + c1.month
+        totalMonths2 = c2.year * 12 + c2.month
+        rawDiff = totalMonths2 - totalMonths1
+    in
+    if rawDiff > 0 && c2.day < c1.day then
+        rawDiff - 1
+    else if rawDiff < 0 && c2.day > c1.day then
+        rawDiff + 1
+    else
+        rawDiff
+
+
+{-| Calculate the number of whole years between two Dates.
+Positive if the second Date is after the first.
+
+    diffYears
+        (fromCalendarDateClamped 2020 Time.Jan 1)
+        (fromCalendarDateClamped 2026 Time.Jan 1)
+    == 6
+
+-}
+diffYears : Date -> Date -> Int
+diffYears date1 date2 =
+    diffMonths date1 date2 // 12
+
+
+
+-- COMPARE
+
+
+{-| Compare two Dates. Returns Order (LT, EQ, GT).
+
+    compare
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+    == LT
+
+-}
+compare : Date -> Date -> Order
+compare (RataDie rd1) (RataDie rd2) =
+    Basics.compare rd1 rd2
+
+
+{-| Check if the first Date is before the second.
+
+    isBefore
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+    == True
+
+-}
+isBefore : Date -> Date -> Bool
+isBefore d1 d2 =
+    toRataDie d1 < toRataDie d2
+
+
+{-| Check if the first Date is after the second.
+
+    isAfter
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+    == True
+
+-}
+isAfter : Date -> Date -> Bool
+isAfter d1 d2 =
+    toRataDie d1 > toRataDie d2
+
+
+{-| Check if a Date falls between two other Dates (inclusive).
+The first argument is the lower bound, the second is the upper bound,
+and the third is the date to check.
+
+    isBetween
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 31)
+        (fromCalendarDateClamped 2026 Time.Mar 15)
+    == True
+
+-}
+isBetween : Date -> Date -> Date -> Bool
+isBetween low high date =
+    let
+        rdLow = toRataDie low
+        rdHigh = toRataDie high
+        rdDate = toRataDie date
+    in
+    rdDate >= rdLow && rdDate <= rdHigh
+
+
+{-| Get the earlier of two Dates.
+
+    min
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+    -- Mar 1, 2026
+
+-}
+min : Date -> Date -> Date
+min d1 d2 =
+    if toRataDie d1 <= toRataDie d2 then d1 else d2
+
+
+{-| Get the later of two Dates.
+
+    max
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 8)
+    -- Mar 8, 2026
+
+-}
+max : Date -> Date -> Date
+max d1 d2 =
+    if toRataDie d1 >= toRataDie d2 then d1 else d2
+
+
+{-| Clamp a Date to a range [low, high]. The first argument is the
+lower bound, the second is the upper bound, and the third is the date
+to clamp.
+
+    clamp
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 31)
+        (fromCalendarDateClamped 2026 Time.Apr 15)
+    -- Mar 31, 2026
+
+-}
+clamp : Date -> Date -> Date -> Date
+clamp low high date =
+    min high (max low date)
+
+
+
+-- RANGES
+
+
+{-| Generate a list of Dates from start to end (inclusive) stepping
+by the given number of days.
+
+    range 7
+        (fromCalendarDateClamped 2026 Time.Mar 1)
+        (fromCalendarDateClamped 2026 Time.Mar 22)
+    -- [ Mar 1, Mar 8, Mar 15, Mar 22 ]
+
+-}
+range : Int -> Date -> Date -> List Date
+range step start end =
+    if step <= 0 then
+        []
+    else
+        rangeHelp step (toRataDie end) (toRataDie start) []
+
+
+rangeHelp : Int -> Int -> Int -> List Date -> List Date
+rangeHelp step endRd currentRd acc =
+    if currentRd > endRd then
+        List.reverse acc
+    else
+        rangeHelp step endRd (currentRd + step) (RataDie currentRd :: acc)
+
+
+
+-- BOUNDARIES
+
+
+{-| Get the first day of the Date's month.
+
+    startOfMonth (fromCalendarDateClamped 2026 Time.Mar 15)
+    -- Mar 1, 2026
+
+-}
+startOfMonth : Date -> Date
+startOfMonth date =
+    let
+        civil = rataDieToCivil (toRataDie date)
+    in
+    RataDie (civilToRataDie civil.year civil.month 1)
+
+
+{-| Get the last day of the Date's month.
+
+    endOfMonth (fromCalendarDateClamped 2026 Time.Mar 15)
+    -- Mar 31, 2026
+
+-}
+endOfMonth : Date -> Date
+endOfMonth date =
+    let
+        civil = rataDieToCivil (toRataDie date)
+        maxDay = daysInMonthInt civil.year civil.month
+    in
+    RataDie (civilToRataDie civil.year civil.month maxDay)
+
+
+{-| Get the first day of the Date's year.
+
+    startOfYear (fromCalendarDateClamped 2026 Time.Jun 15)
+    -- Jan 1, 2026
+
+-}
+startOfYear : Date -> Date
+startOfYear date =
+    RataDie (civilToRataDie (year date) 1 1)
+
+
+{-| Get the last day of the Date's year.
+
+    endOfYear (fromCalendarDateClamped 2026 Time.Jun 15)
+    -- Dec 31, 2026
+
+-}
+endOfYear : Date -> Date
+endOfYear date =
+    RataDie (civilToRataDie (year date) 12 31)
+
+
+{-| Get the Monday of the Date's ISO week.
+
+    startOfWeek (fromCalendarDateClamped 2026 Time.Mar 8)
+    -- Mar 2, 2026 (Monday)
+
+-}
+startOfWeek : Date -> Date
+startOfWeek date =
+    let
+        rd = toRataDie date
+        dow = isoWeekday date
+    in
+    RataDie (rd - dow + 1)
+
+
+
+-- ISO PARSING HELPERS
+
+
+parseIsoDate : String -> Maybe Date
+parseIsoDate str =
+    let
+        parts = String.split "-" str
+    in
+    case parts of
+        [ yStr, mStr, dStr ] ->
+            case ( String.toInt yStr, String.toInt mStr, String.toInt dStr ) of
+                ( Just y, Just m, Just d ) ->
+                    if m >= 1 && m <= 12 && d >= 1 && d <= daysInMonthInt y m then
+                        Just (RataDie (civilToRataDie y m d))
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+
+-- STRING HELPERS
+
+
+padLeft : Int -> Char -> String -> String
+padLeft minLen padChar str =
+    let
+        padStr = String.fromChar padChar
+        needed = minLen - String.length str
+    in
+    if needed <= 0 then
+        str
+    else
+        String.repeat needed padStr ++ str

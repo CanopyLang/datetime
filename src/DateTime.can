@@ -1,0 +1,529 @@
+module DateTime exposing
+    ( DateTime
+    , fromPosix
+    , fromComponents
+    , now
+    , fromIsoString
+    , toIsoString
+    , toDate
+    , toPosix
+    , toZone
+    , toYear
+    , toMonth
+    , toDay
+    , toWeekday
+    , toHour
+    , toMinute
+    , toSecond
+    , toMillis
+    , add
+    , subtract
+    , diff
+    , compare
+    , isBefore
+    , isAfter
+    , isBetween
+    , inZone
+    )
+
+
+{-| A point in time paired with a time zone for display purposes.
+
+This is a convenience wrapper around `Time.Posix` and `Time.Zone`. The
+Posix value is the absolute point in time; the Zone determines how it
+is displayed as human-readable components.
+
+# Create
+@docs DateTime, fromPosix, fromComponents, now, fromIsoString
+
+# Convert
+@docs toIsoString, toDate, toPosix, toZone
+
+# Extract
+@docs toYear, toMonth, toDay, toWeekday, toHour, toMinute, toSecond, toMillis
+
+# Arithmetic
+@docs add, subtract, diff
+
+# Compare
+@docs compare, isBefore, isAfter, isBetween
+
+# Zone
+@docs inZone
+
+-}
+
+
+import Basics exposing (..)
+import Char
+import Date
+import Duration exposing (Duration)
+import List
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+import Task exposing (Task)
+import Time
+
+
+{-| A point in time paired with a time zone for display purposes.
+-}
+type alias DateTime =
+    { posix : Time.Posix
+    , zone : Time.Zone
+    }
+
+
+
+-- CREATE
+
+
+{-| Create a DateTime from a Posix time and a Zone.
+
+    fromPosix Time.utc (Time.millisToPosix 0)
+
+-}
+fromPosix : Time.Zone -> Time.Posix -> DateTime
+fromPosix zone posix =
+    { posix = posix, zone = zone }
+
+
+{-| Create a DateTime from components (year, month, day, hour, minute, second)
+in the given time zone. Returns Nothing if the date is invalid.
+
+    fromComponents Time.utc
+        { year = 2026, month = Time.Mar, day = 8
+        , hour = 14, minute = 30, second = 0
+        }
+
+-}
+fromComponents :
+    Time.Zone
+    -> { year : Int
+       , month : Time.Month
+       , day : Int
+       , hour : Int
+       , minute : Int
+       , second : Int
+       }
+    -> Maybe DateTime
+fromComponents zone c =
+    case Date.fromCalendarDate c.year c.month c.day of
+        Nothing ->
+            Nothing
+
+        Just date ->
+            let
+                midnightMillis = Time.posixToMillis (Date.toPosixAtMidnight date)
+                timeMillis = c.hour * 3600000 + c.minute * 60000 + c.second * 1000
+                utcMillis = midnightMillis + timeMillis
+            in
+            if c.hour >= 0 && c.hour <= 23 && c.minute >= 0 && c.minute <= 59 && c.second >= 0 && c.second <= 59 then
+                Just { posix = Time.millisToPosix utcMillis, zone = zone }
+            else
+                Nothing
+
+
+{-| Get the current DateTime in the given zone.
+
+    now Time.utc  -- Task that resolves to current DateTime in UTC
+
+-}
+now : Time.Zone -> Task x DateTime
+now zone =
+    Task.map (\posix -> { posix = posix, zone = zone }) Time.now
+
+
+{-| Parse an ISO 8601 datetime string. Supports formats:
+- "2026-03-08T14:30:00Z"
+- "2026-03-08T14:30:00+05:00"
+- "2026-03-08T14:30:00-05:00"
+
+Returns the DateTime in UTC zone.
+
+    fromIsoString "2026-03-08T14:30:00Z"
+
+-}
+fromIsoString : String -> Maybe DateTime
+fromIsoString str =
+    parseIsoDateTime str
+
+
+
+-- CONVERT
+
+
+{-| Format a DateTime as an ISO 8601 string.
+
+    toIsoString (fromPosix Time.utc (Time.millisToPosix 0))
+    == "1970-01-01T00:00:00Z"
+
+-}
+toIsoString : DateTime -> String
+toIsoString dt =
+    let
+        y = Time.toYear dt.zone dt.posix
+        m = Time.toMonth dt.zone dt.posix
+        d = Time.toDay dt.zone dt.posix
+        h = Time.toHour dt.zone dt.posix
+        mn = Time.toMinute dt.zone dt.posix
+        s = Time.toSecond dt.zone dt.posix
+        yStr = padLeft 4 '0' (String.fromInt y)
+        mStr = padLeft 2 '0' (String.fromInt (monthToNumber m))
+        dStr = padLeft 2 '0' (String.fromInt d)
+        hStr = padLeft 2 '0' (String.fromInt h)
+        mnStr = padLeft 2 '0' (String.fromInt mn)
+        sStr = padLeft 2 '0' (String.fromInt s)
+    in
+    yStr ++ "-" ++ mStr ++ "-" ++ dStr ++ "T" ++ hStr ++ ":" ++ mnStr ++ ":" ++ sStr ++ "Z"
+
+
+{-| Extract the Date portion of a DateTime.
+
+    toDate (fromPosix Time.utc (Time.millisToPosix 0))
+
+-}
+toDate : DateTime -> Date.Date
+toDate dt =
+    Date.fromPosix dt.zone dt.posix
+
+
+{-| Extract the Time.Posix from a DateTime.
+
+    toPosix (fromPosix Time.utc (Time.millisToPosix 0))
+    == Time.millisToPosix 0
+
+-}
+toPosix : DateTime -> Time.Posix
+toPosix dt =
+    dt.posix
+
+
+{-| Extract the Time.Zone from a DateTime.
+-}
+toZone : DateTime -> Time.Zone
+toZone dt =
+    dt.zone
+
+
+
+-- EXTRACT
+
+
+{-| Extract the year from a DateTime.
+-}
+toYear : DateTime -> Int
+toYear dt =
+    Time.toYear dt.zone dt.posix
+
+
+{-| Extract the month from a DateTime.
+-}
+toMonth : DateTime -> Time.Month
+toMonth dt =
+    Time.toMonth dt.zone dt.posix
+
+
+{-| Extract the day of the month from a DateTime.
+-}
+toDay : DateTime -> Int
+toDay dt =
+    Time.toDay dt.zone dt.posix
+
+
+{-| Extract the day of the week from a DateTime.
+-}
+toWeekday : DateTime -> Time.Weekday
+toWeekday dt =
+    Time.toWeekday dt.zone dt.posix
+
+
+{-| Extract the hour from a DateTime.
+-}
+toHour : DateTime -> Int
+toHour dt =
+    Time.toHour dt.zone dt.posix
+
+
+{-| Extract the minute from a DateTime.
+-}
+toMinute : DateTime -> Int
+toMinute dt =
+    Time.toMinute dt.zone dt.posix
+
+
+{-| Extract the second from a DateTime.
+-}
+toSecond : DateTime -> Int
+toSecond dt =
+    Time.toSecond dt.zone dt.posix
+
+
+{-| Extract the millisecond from a DateTime.
+-}
+toMillis : DateTime -> Int
+toMillis dt =
+    Time.toMillis dt.zone dt.posix
+
+
+
+-- ARITHMETIC
+
+
+{-| Add a Duration to a DateTime.
+
+    add (Duration.hours 2) someDateTime
+
+-}
+add : Duration -> DateTime -> DateTime
+add duration dt =
+    let
+        millis = Time.posixToMillis dt.posix + Duration.toMillis duration
+    in
+    { posix = Time.millisToPosix millis, zone = dt.zone }
+
+
+{-| Subtract a Duration from a DateTime.
+
+    subtract (Duration.hours 2) someDateTime
+
+-}
+subtract : Duration -> DateTime -> DateTime
+subtract duration dt =
+    let
+        millis = Time.posixToMillis dt.posix - Duration.toMillis duration
+    in
+    { posix = Time.millisToPosix millis, zone = dt.zone }
+
+
+{-| Calculate the Duration between two DateTimes.
+Positive if the second is after the first.
+
+    diff dt1 dt2
+
+-}
+diff : DateTime -> DateTime -> Duration
+diff dt1 dt2 =
+    Duration.fromMillis (Time.posixToMillis dt2.posix - Time.posixToMillis dt1.posix)
+
+
+
+-- COMPARE
+
+
+{-| Compare two DateTimes by their underlying Posix time.
+-}
+compare : DateTime -> DateTime -> Order
+compare dt1 dt2 =
+    Basics.compare (Time.posixToMillis dt1.posix) (Time.posixToMillis dt2.posix)
+
+
+{-| Check if the first DateTime is before the second.
+-}
+isBefore : DateTime -> DateTime -> Bool
+isBefore dt1 dt2 =
+    Time.posixToMillis dt1.posix < Time.posixToMillis dt2.posix
+
+
+{-| Check if the first DateTime is after the second.
+-}
+isAfter : DateTime -> DateTime -> Bool
+isAfter dt1 dt2 =
+    Time.posixToMillis dt1.posix > Time.posixToMillis dt2.posix
+
+
+{-| Check if a DateTime falls between two other DateTimes (inclusive).
+The first argument is the lower bound, the second is the upper bound,
+and the third is the DateTime to check.
+-}
+isBetween : DateTime -> DateTime -> DateTime -> Bool
+isBetween low high dt =
+    let
+        msLow = Time.posixToMillis low.posix
+        msHigh = Time.posixToMillis high.posix
+        msDate = Time.posixToMillis dt.posix
+    in
+    msDate >= msLow && msDate <= msHigh
+
+
+
+-- ZONE
+
+
+{-| Convert a DateTime to a different time zone. The underlying Posix
+does not change; only the zone used for display changes.
+
+    inZone someZone someDateTime
+
+-}
+inZone : Time.Zone -> DateTime -> DateTime
+inZone zone dt =
+    { posix = dt.posix, zone = zone }
+
+
+
+-- INTERNAL
+
+
+monthToNumber : Time.Month -> Int
+monthToNumber m =
+    case m of
+        Time.Jan -> 1
+        Time.Feb -> 2
+        Time.Mar -> 3
+        Time.Apr -> 4
+        Time.May -> 5
+        Time.Jun -> 6
+        Time.Jul -> 7
+        Time.Aug -> 8
+        Time.Sep -> 9
+        Time.Oct -> 10
+        Time.Nov -> 11
+        Time.Dec -> 12
+
+
+padLeft : Int -> Char -> String -> String
+padLeft minLen padChar str =
+    let
+        padStr = String.fromChar padChar
+        needed = minLen - String.length str
+    in
+    if needed <= 0 then
+        str
+    else
+        String.repeat needed padStr ++ str
+
+
+parseIsoDateTime : String -> Maybe DateTime
+parseIsoDateTime str =
+    case String.split "T" str of
+        [ dateStr, timeAndZone ] ->
+            case Date.fromIsoString dateStr of
+                Nothing ->
+                    Nothing
+
+                Just date ->
+                    parseTimeAndZone date timeAndZone
+
+        _ ->
+            Nothing
+
+
+parseTimeAndZone : Date.Date -> String -> Maybe DateTime
+parseTimeAndZone date str =
+    if String.endsWith "Z" str then
+        parseTimeStr date (String.dropRight 1 str) 0
+    else
+        parseTimeWithOffset date str
+
+
+parseTimeWithOffset : Date.Date -> String -> Maybe DateTime
+parseTimeWithOffset date str =
+    case findOffsetSign str of
+        Just ( timeStr, offsetStr, sign ) ->
+            case parseOffset offsetStr of
+                Just offsetMinutes ->
+                    parseTimeStr date timeStr (sign * offsetMinutes)
+
+                Nothing ->
+                    Nothing
+
+        Nothing ->
+            Nothing
+
+
+findOffsetSign : String -> Maybe ( String, String, Int )
+findOffsetSign str =
+    let
+        len = String.length str
+    in
+    case findLastPlusMinus str (len - 1) of
+        Just idx ->
+            let
+                timeStr = String.left idx str
+                signChar = String.slice idx (idx + 1) str
+                offsetStr = String.slice (idx + 1) len str
+                sign = if signChar == "+" then 1 else -1
+            in
+            Just ( timeStr, offsetStr, sign )
+
+        Nothing ->
+            Nothing
+
+
+findLastPlusMinus : String -> Int -> Maybe Int
+findLastPlusMinus str idx =
+    if idx <= 0 then
+        Nothing
+    else
+        let
+            ch = String.slice idx (idx + 1) str
+        in
+        if ch == "+" || ch == "-" then
+            Just idx
+        else
+            findLastPlusMinus str (idx - 1)
+
+
+parseOffset : String -> Maybe Int
+parseOffset str =
+    case String.split ":" str of
+        [ hStr, mStr ] ->
+            case ( String.toInt hStr, String.toInt mStr ) of
+                ( Just h, Just m ) ->
+                    Just (h * 60 + m)
+
+                _ ->
+                    Nothing
+
+        [ hStr ] ->
+            case String.toInt hStr of
+                Just h ->
+                    Just (h * 60)
+
+                Nothing ->
+                    Nothing
+
+        _ ->
+            Nothing
+
+
+parseTimeStr : Date.Date -> String -> Int -> Maybe DateTime
+parseTimeStr date timeStr offsetMinutes =
+    let
+        parts = String.split ":" timeStr
+    in
+    case parts of
+        [ hStr, mStr, sStr ] ->
+            case ( String.toInt hStr, String.toInt mStr, String.toInt sStr ) of
+                ( Just h, Just m, Just s ) ->
+                    if h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59 then
+                        let
+                            midnightMillis = Time.posixToMillis (Date.toPosixAtMidnight date)
+                            timeMillis = h * 3600000 + m * 60000 + s * 1000
+                            utcMillis = midnightMillis + timeMillis - offsetMinutes * 60000
+                        in
+                        Just { posix = Time.millisToPosix utcMillis, zone = Time.utc }
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        [ hStr, mStr ] ->
+            case ( String.toInt hStr, String.toInt mStr ) of
+                ( Just h, Just m ) ->
+                    if h >= 0 && h <= 23 && m >= 0 && m <= 59 then
+                        let
+                            midnightMillis = Time.posixToMillis (Date.toPosixAtMidnight date)
+                            timeMillis = h * 3600000 + m * 60000
+                            utcMillis = midnightMillis + timeMillis - offsetMinutes * 60000
+                        in
+                        Just { posix = Time.millisToPosix utcMillis, zone = Time.utc }
+                    else
+                        Nothing
+
+                _ ->
+                    Nothing
+
+        _ ->
+            Nothing

@@ -1,0 +1,375 @@
+module Test.Format exposing (main, tests)
+
+import Basics exposing (..)
+import Date
+import DateTime
+import DateTime.Format as Format exposing (LocaleOptions, DateStyle(..), TimeStyle(..), ComponentFormat(..), MonthFormat(..), WeekdayFormat(..), TimeZoneNameFormat(..))
+import List
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+import Test exposing (..)
+import Expect
+import Task
+import Time
+
+
+main : Test
+main =
+    tests
+
+
+defaultOpts : LocaleOptions
+defaultOpts =
+    Format.defaultLocaleOptions
+
+
+tests : Test
+tests =
+    describe "DateTime.Format Tests"
+        [ formatDateTests
+        , formatDateTimeTests
+        , isoConvenienceTests
+        , patternEdgeCaseTests
+        , localeOptionsTests
+        , localeFormatTests
+        ]
+
+
+formatDateTests : Test
+formatDateTests =
+    describe "formatDate"
+        (let
+            d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+         in
+         [ test "full date" <|
+            \() ->
+                Expect.equal "Sunday, March 8, 2026"
+                    (Format.formatDate "EEEE, MMMM d, yyyy" d)
+         , test "short date" <|
+            \() ->
+                Expect.equal "3/8/26"
+                    (Format.formatDate "M/d/yy" d)
+         , test "ISO date" <|
+            \() ->
+                Expect.equal "2026-03-08"
+                    (Format.formatDate "yyyy-MM-dd" d)
+         , test "abbreviated month" <|
+            \() ->
+                Expect.equal "Mar"
+                    (Format.formatDate "MMM" d)
+         , test "abbreviated weekday" <|
+            \() ->
+                Expect.equal "Sun"
+                    (Format.formatDate "EEE" d)
+         , test "narrow weekday" <|
+            \() ->
+                Expect.equal "S"
+                    (Format.formatDate "E" d)
+         , test "day of year" <|
+            \() ->
+                Expect.equal "067"
+                    (Format.formatDate "DDD" d)
+         , test "week of year" <|
+            \() ->
+                let
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Jan 5
+                in
+                Expect.equal "02"
+                    (Format.formatDate "ww" d2)
+         , test "literal text in quotes" <|
+            \() ->
+                Expect.equal "Year: 2026"
+                    (Format.formatDate "'Year: 'yyyy" d)
+         , test "two-digit day" <|
+            \() ->
+                Expect.equal "08"
+                    (Format.formatDate "dd" d)
+         , test "two-digit month" <|
+            \() ->
+                Expect.equal "03"
+                    (Format.formatDate "MM" d)
+         ]
+        )
+
+
+formatDateTimeTests : Test
+formatDateTimeTests =
+    describe "formatDateTime"
+        (let
+            dt = DateTime.fromPosix Time.utc (Time.millisToPosix 1772980245123)
+         in
+         [ test "ISO datetime" <|
+            \() ->
+                Expect.equal "2026-03-08T14:30:45Z"
+                    (Format.formatDateTime "yyyy-MM-dd'T'HH:mm:ssX" dt)
+         , test "12 hour time" <|
+            \() ->
+                Expect.equal "02:30 PM"
+                    (Format.formatDateTime "hh:mm a" dt)
+         , test "24 hour time" <|
+            \() ->
+                Expect.equal "14:30"
+                    (Format.formatDateTime "HH:mm" dt)
+         , test "single digit hour" <|
+            \() ->
+                Expect.equal "14"
+                    (Format.formatDateTime "H" dt)
+         , test "single digit 12 hour" <|
+            \() ->
+                Expect.equal "2"
+                    (Format.formatDateTime "h" dt)
+         , test "milliseconds" <|
+            \() ->
+                Expect.equal "123"
+                    (Format.formatDateTime "SSS" dt)
+         , test "seconds" <|
+            \() ->
+                Expect.equal "45"
+                    (Format.formatDateTime "ss" dt)
+         , test "single digit second" <|
+            \() ->
+                Expect.equal "45"
+                    (Format.formatDateTime "s" dt)
+         , test "x format" <|
+            \() ->
+                Expect.equal "+00"
+                    (Format.formatDateTime "x" dt)
+         , test "full format" <|
+            \() ->
+                Expect.equal "Sunday, March 8, 2026 02:30:45 PM"
+                    (Format.formatDateTime "EEEE, MMMM d, yyyy hh:mm:ss a" dt)
+         , test "AM for morning" <|
+            \() ->
+                let
+                    morning = DateTime.fromPosix Time.utc (Time.millisToPosix 3600000)
+                in
+                Expect.equal "AM" (Format.formatDateTime "a" morning)
+         , test "12-hour midnight" <|
+            \() ->
+                let
+                    midnight = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal "12" (Format.formatDateTime "h" midnight)
+         ]
+        )
+
+
+isoConvenienceTests : Test
+isoConvenienceTests =
+    describe "ISO convenience"
+        [ test "isoDate" <|
+            \() ->
+                Expect.equal "2026-03-08"
+                    (Format.isoDate (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "isoDateTime" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal "1970-01-01T00:00:00Z" (Format.isoDateTime dt)
+        ]
+
+
+patternEdgeCaseTests : Test
+patternEdgeCaseTests =
+    describe "pattern edge cases"
+        [ test "empty pattern" <|
+            \() ->
+                Expect.equal ""
+                    (Format.formatDate "" (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "literal only" <|
+            \() ->
+                Expect.equal "Hello"
+                    (Format.formatDate "'Hello'" (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "punctuation passthrough" <|
+            \() ->
+                Expect.equal "2026/03/08"
+                    (Format.formatDate "yyyy/MM/dd" (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "all 12 month long names" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    names = List.map
+                        (\m -> Format.formatDate "MMMM" (Date.fromCalendarDateClamped 2026 m 1))
+                        months
+                in
+                Expect.equal
+                    [ "January", "February", "March", "April", "May", "June"
+                    , "July", "August", "September", "October", "November", "December" ]
+                    names
+        , test "all 12 month short names" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    names = List.map
+                        (\m -> Format.formatDate "MMM" (Date.fromCalendarDateClamped 2026 m 1))
+                        months
+                in
+                Expect.equal
+                    [ "Jan", "Feb", "Mar", "Apr", "May", "Jun"
+                    , "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" ]
+                    names
+        , test "all 7 weekday long names" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 2
+                    names = List.map
+                        (\n -> Format.formatDate "EEEE" (Date.addDays n start))
+                        (List.range 0 6)
+                in
+                Expect.equal
+                    [ "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" ]
+                    names
+        , test "all 7 weekday short names" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 2
+                    names = List.map
+                        (\n -> Format.formatDate "EEE" (Date.addDays n start))
+                        (List.range 0 6)
+                in
+                Expect.equal
+                    [ "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" ]
+                    names
+        ]
+
+
+localeOptionsTests : Test
+localeOptionsTests =
+    describe "locale options"
+        [ test "defaultLocaleOptions has en-US locale" <|
+            \() ->
+                Expect.equal "en-US" defaultOpts.locale
+        , test "defaultLocaleOptions dateStyle is Nothing" <|
+            \() ->
+                case defaultOpts.dateStyle of
+                    Nothing ->
+                        Expect.pass
+
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+        , test "defaultLocaleOptions timeStyle is Nothing" <|
+            \() ->
+                case defaultOpts.timeStyle of
+                    Nothing ->
+                        Expect.pass
+
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+        , test "can set dateStyle" <|
+            \() ->
+                let
+                    opts = { defaultOpts | dateStyle = Just LongDate }
+                in
+                case opts.dateStyle of
+                    Just LongDate ->
+                        Expect.pass
+
+                    _ ->
+                        Expect.fail "Expected Just LongDate"
+        , test "can construct all DateStyle variants" <|
+            \() ->
+                let
+                    styles = [ FullDate, LongDate, MediumDate, ShortDate ]
+                in
+                Expect.equal 4 (List.length styles)
+        , test "can construct all TimeStyle variants" <|
+            \() ->
+                let
+                    styles = [ FullTime, LongTime, MediumTime, ShortTime ]
+                in
+                Expect.equal 4 (List.length styles)
+        , test "can construct all ComponentFormat variants" <|
+            \() ->
+                let
+                    fmts = [ Numeric, TwoDigit ]
+                in
+                Expect.equal 2 (List.length fmts)
+        , test "can construct all MonthFormat variants" <|
+            \() ->
+                let
+                    fmts = [ MonthNumeric, MonthTwoDigit, MonthLong, MonthShort, MonthNarrow ]
+                in
+                Expect.equal 5 (List.length fmts)
+        , test "can construct all WeekdayFormat variants" <|
+            \() ->
+                let
+                    fmts = [ WeekdayLong, WeekdayShort, WeekdayNarrow ]
+                in
+                Expect.equal 3 (List.length fmts)
+        , test "can construct all TimeZoneNameFormat variants" <|
+            \() ->
+                let
+                    fmts = [ TimeZoneLong, TimeZoneShort ]
+                in
+                Expect.equal 2 (List.length fmts)
+        ]
+
+
+localeFormatTests : Test
+localeFormatTests =
+    describe "locale format (async)"
+        [ asyncTest "formatDateLocale returns non-empty string"
+            (let
+                d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                opts = { defaultOpts | dateStyle = Just LongDate }
+             in
+             Format.formatDateLocale opts d
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        , asyncTest "formatDateTimeLocale returns non-empty string"
+            (let
+                dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                opts = { defaultOpts | dateStyle = Just ShortDate }
+             in
+             Format.formatDateTimeLocale opts dt
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        , asyncTest "formatDateLocale with month format"
+            (let
+                d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                opts = { defaultOpts
+                    | month = Just MonthLong
+                    , year = Just Numeric
+                    , day = Just Numeric
+                    }
+             in
+             Format.formatDateLocale opts d
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        , asyncTest "formatDateLocale with weekday"
+            (let
+                d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                opts = { defaultOpts | weekday = Just WeekdayLong }
+             in
+             Format.formatDateLocale opts d
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        , asyncTest "formatDateTimeLocale with time components"
+            (let
+                dt = DateTime.fromPosix Time.utc (Time.millisToPosix 52245000)
+                opts = { defaultOpts
+                    | hour = Just TwoDigit
+                    , minute = Just TwoDigit
+                    , second = Just TwoDigit
+                    , hour12 = Just False
+                    }
+             in
+             Format.formatDateTimeLocale opts dt
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        , asyncTest "formatDateTimeLocale with timeZoneName"
+            (let
+                dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                opts = { defaultOpts
+                    | hour = Just Numeric
+                    , minute = Just TwoDigit
+                    , timeZoneName = Just TimeZoneShort
+                    }
+             in
+             Format.formatDateTimeLocale opts dt
+                |> Task.map (\result ->
+                    Expect.true "non-empty result" (String.length result > 0)))
+        ]

@@ -1,0 +1,612 @@
+module DateTime.Format exposing
+    ( formatDate
+    , formatDateTime
+    , formatDateLocale
+    , formatDateTimeLocale
+    , defaultLocaleOptions
+    , isoDate
+    , isoDateTime
+    , LocaleOptions
+    , DateStyle(..)
+    , TimeStyle(..)
+    , ComponentFormat(..)
+    , MonthFormat(..)
+    , WeekdayFormat(..)
+    , TimeZoneNameFormat(..)
+    )
+
+
+{-| Formatting dates and datetimes into strings.
+
+Two approaches are supported:
+
+1. **Pattern-based** (pure Canopy): `formatDate` and `formatDateTime` use
+   Unicode CLDR pattern strings to produce output with English month/weekday
+   names.
+
+2. **Locale-aware** (FFI): `formatDateLocale` and `formatDateTimeLocale`
+   use the browser's `Intl.DateTimeFormat` API for culturally correct output.
+
+# Pattern Formatting
+@docs formatDate, formatDateTime
+
+# Locale Formatting
+@docs formatDateLocale, formatDateTimeLocale, defaultLocaleOptions
+
+# Convenience
+@docs isoDate, isoDateTime
+
+# Types
+@docs LocaleOptions, DateStyle, TimeStyle, ComponentFormat, MonthFormat, WeekdayFormat, TimeZoneNameFormat
+
+-}
+
+
+import Basics exposing (..)
+import Char
+import Date
+import DateTime exposing (DateTime)
+import List
+import Maybe exposing (Maybe(..))
+import String exposing (String)
+import Task exposing (Task)
+import Time
+import Tuple
+
+foreign import javascript "external/format.js" as FormatFFI
+
+
+{-| Configuration for locale-aware formatting via Intl.DateTimeFormat.
+-}
+type alias LocaleOptions =
+    { locale : String
+    , dateStyle : Maybe DateStyle
+    , timeStyle : Maybe TimeStyle
+    , year : Maybe ComponentFormat
+    , month : Maybe MonthFormat
+    , day : Maybe ComponentFormat
+    , weekday : Maybe WeekdayFormat
+    , hour : Maybe ComponentFormat
+    , minute : Maybe ComponentFormat
+    , second : Maybe ComponentFormat
+    , timeZoneName : Maybe TimeZoneNameFormat
+    , hour12 : Maybe Bool
+    }
+
+
+{-| Predefined date formatting styles used by Intl.DateTimeFormat. -}
+type DateStyle
+    = FullDate
+    | LongDate
+    | MediumDate
+    | ShortDate
+
+
+{-| Predefined time formatting styles used by Intl.DateTimeFormat. -}
+type TimeStyle
+    = FullTime
+    | LongTime
+    | MediumTime
+    | ShortTime
+
+
+{-| How to render numeric components (year, day, hour, minute, second). -}
+type ComponentFormat
+    = Numeric
+    | TwoDigit
+
+
+{-| How to render the month. -}
+type MonthFormat
+    = MonthNumeric
+    | MonthTwoDigit
+    | MonthLong
+    | MonthShort
+    | MonthNarrow
+
+
+{-| How to render the weekday. -}
+type WeekdayFormat
+    = WeekdayLong
+    | WeekdayShort
+    | WeekdayNarrow
+
+
+{-| How to render the time zone name. -}
+type TimeZoneNameFormat
+    = TimeZoneLong
+    | TimeZoneShort
+
+
+{-| Default locale options. All fields except locale are Nothing.
+The locale defaults to "en-US".
+-}
+defaultLocaleOptions : LocaleOptions
+defaultLocaleOptions =
+    { locale = "en-US"
+    , dateStyle = Nothing
+    , timeStyle = Nothing
+    , year = Nothing
+    , month = Nothing
+    , day = Nothing
+    , weekday = Nothing
+    , hour = Nothing
+    , minute = Nothing
+    , second = Nothing
+    , timeZoneName = Nothing
+    , hour12 = Nothing
+    }
+
+
+
+-- PATTERN FORMATTING
+
+
+{-| Format a Date using a Unicode CLDR pattern string.
+
+Supported tokens:
+
+    yyyy = 4-digit year       yy = 2-digit year
+    MMMM = full month name    MMM = abbreviated    MM = 2-digit    M = 1-digit
+    dd   = 2-digit day        d  = 1-digit day
+    EEEE = full weekday       EEE = abbreviated    E  = narrow
+    DDD  = day of year (3-digit)
+    ww   = ISO week number
+
+Literal text is enclosed in single quotes: `'at'`
+
+    formatDate "EEEE, MMMM d, yyyy" someDate
+    -- "Sunday, March 8, 2026"
+
+-}
+formatDate : String -> Date.Date -> String
+formatDate pattern date =
+    let
+        tokens = parsePattern pattern
+    in
+    List.foldl (\token acc -> acc ++ renderDateToken date token) "" tokens
+
+
+{-| Format a DateTime using a Unicode CLDR pattern string.
+
+Supports all Date tokens plus:
+
+    HH = 24-hour (2-digit)     H = 24-hour (1-digit)
+    hh = 12-hour (2-digit)     h = 12-hour (1-digit)
+    mm = minutes (2-digit)     m = minutes (1-digit)
+    ss = seconds (2-digit)     s = seconds (1-digit)
+    SSS = milliseconds (3-digit)
+    a  = AM/PM
+    X  = UTC offset (+05:00, Z for UTC)
+    x  = UTC offset (+0500, +00 for UTC)
+
+    formatDateTime "yyyy-MM-dd'T'HH:mm:ssX" someDateTime
+    -- "2026-03-08T14:30:00Z"
+
+-}
+formatDateTime : String -> DateTime -> String
+formatDateTime pattern dt =
+    let
+        tokens = parsePattern pattern
+    in
+    List.foldl (\token acc -> acc ++ renderDateTimeToken dt token) "" tokens
+
+
+
+-- LOCALE FORMATTING
+
+
+{-| Format a Date using the browser's Intl.DateTimeFormat API.
+Produces locale-aware output.
+
+    formatDateLocale
+        { defaultLocaleOptions | locale = "en-US", dateStyle = Just LongDate }
+        someDate
+
+-}
+formatDateLocale : LocaleOptions -> Date.Date -> Task x String
+formatDateLocale opts date =
+    let
+        millis = Time.posixToMillis (Date.toPosixAtMidnight date)
+        optionsList = buildLocaleOptionsList opts
+    in
+    Task.succeed (FormatFFI.formatLocale opts.locale optionsList millis)
+
+
+{-| Format a DateTime using the browser's Intl.DateTimeFormat API.
+
+    formatDateTimeLocale
+        { defaultLocaleOptions | locale = "de-DE", dateStyle = Just LongDate }
+        someDateTime
+
+-}
+formatDateTimeLocale : LocaleOptions -> DateTime -> Task x String
+formatDateTimeLocale opts dt =
+    let
+        millis = Time.posixToMillis (DateTime.toPosix dt)
+        optionsList = buildLocaleOptionsList opts
+    in
+    Task.succeed (FormatFFI.formatLocale opts.locale optionsList millis)
+
+
+
+-- CONVENIENCE
+
+
+{-| Convenience: format a Date as ISO 8601 ("2026-03-08").
+
+    isoDate someDate == "2026-03-08"
+
+-}
+isoDate : Date.Date -> String
+isoDate date =
+    Date.toIsoString date
+
+
+{-| Convenience: format a DateTime as ISO 8601 ("2026-03-08T14:30:00Z").
+
+    isoDateTime someDateTime == "2026-03-08T14:30:00Z"
+
+-}
+isoDateTime : DateTime -> String
+isoDateTime dt =
+    DateTime.toIsoString dt
+
+
+
+-- INTERNAL: Pattern Parsing
+
+
+type Token
+    = Literal String
+    | Field String
+
+
+parsePattern : String -> List Token
+parsePattern pattern =
+    parsePatternHelp (String.toList pattern) [] []
+
+
+parsePatternHelp : List Char -> List Char -> List Token -> List Token
+parsePatternHelp chars currentField tokens =
+    case chars of
+        [] ->
+            List.reverse (flushField currentField tokens)
+
+        '\'' :: rest ->
+            let
+                flushed = flushField currentField tokens
+            in
+            parseLiteral rest [] flushed
+
+        c :: rest ->
+            if isPatternChar c then
+                if fieldMatches c currentField then
+                    parsePatternHelp rest (c :: currentField) tokens
+                else
+                    parsePatternHelp rest [ c ] (flushField currentField tokens)
+            else
+                let
+                    flushed = flushField currentField tokens
+                in
+                parsePatternHelp rest [] (Literal (String.fromChar c) :: flushed)
+
+
+parseLiteral : List Char -> List Char -> List Token -> List Token
+parseLiteral chars acc tokens =
+    case chars of
+        [] ->
+            List.reverse (Literal (String.fromList (List.reverse acc)) :: tokens)
+
+        '\'' :: rest ->
+            parsePatternHelp rest [] (Literal (String.fromList (List.reverse acc)) :: tokens)
+
+        c :: rest ->
+            parseLiteral rest (c :: acc) tokens
+
+
+fieldMatches : Char -> List Char -> Bool
+fieldMatches c field =
+    case field of
+        [] -> True
+        x :: _ -> x == c
+
+
+flushField : List Char -> List Token -> List Token
+flushField field tokens =
+    case field of
+        [] -> tokens
+        _ -> Field (String.fromList (List.reverse field)) :: tokens
+
+
+isPatternChar : Char -> Bool
+isPatternChar c =
+    Char.isAlpha c
+
+
+
+-- INTERNAL: Token Rendering
+
+
+renderDateToken : Date.Date -> Token -> String
+renderDateToken date token =
+    case token of
+        Literal s ->
+            s
+
+        Field f ->
+            renderDateField date f
+
+
+renderDateField : Date.Date -> String -> String
+renderDateField date field =
+    case field of
+        "yyyy" -> padLeft 4 '0' (String.fromInt (Date.year date))
+        "yy" -> String.right 2 (padLeft 4 '0' (String.fromInt (Date.year date)))
+
+        "MMMM" -> monthToLongName (Date.month date)
+        "MMM" -> monthToShortName (Date.month date)
+        "MM" -> padLeft 2 '0' (String.fromInt (monthNum (Date.month date)))
+        "M" -> String.fromInt (monthNum (Date.month date))
+
+        "dd" -> padLeft 2 '0' (String.fromInt (Date.day date))
+        "d" -> String.fromInt (Date.day date)
+
+        "EEEE" -> weekdayToLongName (Date.weekday date)
+        "EEE" -> weekdayToShortName (Date.weekday date)
+        "E" -> weekdayToNarrowName (Date.weekday date)
+
+        "DDD" -> padLeft 3 '0' (String.fromInt (Date.dayOfYear date))
+
+        "ww" -> padLeft 2 '0' (String.fromInt (Date.weekOfYear date))
+
+        _ -> field
+
+
+renderDateTimeToken : DateTime -> Token -> String
+renderDateTimeToken dt token =
+    case token of
+        Literal s ->
+            s
+
+        Field f ->
+            renderDateTimeField dt f
+
+
+renderDateTimeField : DateTime -> String -> String
+renderDateTimeField dt field =
+    let
+        date = DateTime.toDate dt
+    in
+    case field of
+        "yyyy" -> padLeft 4 '0' (String.fromInt (DateTime.toYear dt))
+        "yy" -> String.right 2 (padLeft 4 '0' (String.fromInt (DateTime.toYear dt)))
+
+        "MMMM" -> monthToLongName (DateTime.toMonth dt)
+        "MMM" -> monthToShortName (DateTime.toMonth dt)
+        "MM" -> padLeft 2 '0' (String.fromInt (monthNum (DateTime.toMonth dt)))
+        "M" -> String.fromInt (monthNum (DateTime.toMonth dt))
+
+        "dd" -> padLeft 2 '0' (String.fromInt (DateTime.toDay dt))
+        "d" -> String.fromInt (DateTime.toDay dt)
+
+        "EEEE" -> weekdayToLongName (DateTime.toWeekday dt)
+        "EEE" -> weekdayToShortName (DateTime.toWeekday dt)
+        "E" -> weekdayToNarrowName (DateTime.toWeekday dt)
+
+        "DDD" -> padLeft 3 '0' (String.fromInt (Date.dayOfYear date))
+
+        "ww" -> padLeft 2 '0' (String.fromInt (Date.weekOfYear date))
+
+        "HH" -> padLeft 2 '0' (String.fromInt (DateTime.toHour dt))
+        "H" -> String.fromInt (DateTime.toHour dt)
+
+        "hh" -> padLeft 2 '0' (String.fromInt (to12Hour (DateTime.toHour dt)))
+        "h" -> String.fromInt (to12Hour (DateTime.toHour dt))
+
+        "mm" -> padLeft 2 '0' (String.fromInt (DateTime.toMinute dt))
+
+        "ss" -> padLeft 2 '0' (String.fromInt (DateTime.toSecond dt))
+        "s" -> String.fromInt (DateTime.toSecond dt)
+
+        "SSS" -> padLeft 3 '0' (String.fromInt (DateTime.toMillis dt))
+
+        "a" -> if DateTime.toHour dt < 12 then "AM" else "PM"
+
+        "X" -> "Z"
+        "x" -> "+00"
+
+        _ -> field
+
+
+to12Hour : Int -> Int
+to12Hour h =
+    let
+        h12 = modBy 12 h
+    in
+    if h12 == 0 then 12 else h12
+
+
+
+-- INTERNAL: Locale Options
+
+
+buildLocaleOptionsList : LocaleOptions -> List ( String, String )
+buildLocaleOptionsList opts =
+    let
+        addMaybe key mapper maybeVal acc =
+            case maybeVal of
+                Just val -> ( key, mapper val ) :: acc
+                Nothing -> acc
+
+        addMaybeBool key maybeVal acc =
+            case maybeVal of
+                Just True -> ( key, "true" ) :: acc
+                Just False -> ( key, "false" ) :: acc
+                Nothing -> acc
+    in
+    []
+        |> addMaybe "dateStyle" dateStyleToString opts.dateStyle
+        |> addMaybe "timeStyle" timeStyleToString opts.timeStyle
+        |> addMaybe "year" componentFormatToString opts.year
+        |> addMaybe "month" monthFormatToString opts.month
+        |> addMaybe "day" componentFormatToString opts.day
+        |> addMaybe "weekday" weekdayFormatToString opts.weekday
+        |> addMaybe "hour" componentFormatToString opts.hour
+        |> addMaybe "minute" componentFormatToString opts.minute
+        |> addMaybe "second" componentFormatToString opts.second
+        |> addMaybe "timeZoneName" timeZoneNameFormatToString opts.timeZoneName
+        |> addMaybeBool "hour12" opts.hour12
+
+
+dateStyleToString : DateStyle -> String
+dateStyleToString style =
+    case style of
+        FullDate -> "full"
+        LongDate -> "long"
+        MediumDate -> "medium"
+        ShortDate -> "short"
+
+
+timeStyleToString : TimeStyle -> String
+timeStyleToString style =
+    case style of
+        FullTime -> "full"
+        LongTime -> "long"
+        MediumTime -> "medium"
+        ShortTime -> "short"
+
+
+componentFormatToString : ComponentFormat -> String
+componentFormatToString fmt =
+    case fmt of
+        Numeric -> "numeric"
+        TwoDigit -> "2-digit"
+
+
+monthFormatToString : MonthFormat -> String
+monthFormatToString fmt =
+    case fmt of
+        MonthNumeric -> "numeric"
+        MonthTwoDigit -> "2-digit"
+        MonthLong -> "long"
+        MonthShort -> "short"
+        MonthNarrow -> "narrow"
+
+
+weekdayFormatToString : WeekdayFormat -> String
+weekdayFormatToString fmt =
+    case fmt of
+        WeekdayLong -> "long"
+        WeekdayShort -> "short"
+        WeekdayNarrow -> "narrow"
+
+
+timeZoneNameFormatToString : TimeZoneNameFormat -> String
+timeZoneNameFormatToString fmt =
+    case fmt of
+        TimeZoneLong -> "long"
+        TimeZoneShort -> "short"
+
+
+
+-- INTERNAL: Month/Weekday names
+
+
+monthNum : Time.Month -> Int
+monthNum m =
+    case m of
+        Time.Jan -> 1
+        Time.Feb -> 2
+        Time.Mar -> 3
+        Time.Apr -> 4
+        Time.May -> 5
+        Time.Jun -> 6
+        Time.Jul -> 7
+        Time.Aug -> 8
+        Time.Sep -> 9
+        Time.Oct -> 10
+        Time.Nov -> 11
+        Time.Dec -> 12
+
+
+monthToLongName : Time.Month -> String
+monthToLongName m =
+    case m of
+        Time.Jan -> "January"
+        Time.Feb -> "February"
+        Time.Mar -> "March"
+        Time.Apr -> "April"
+        Time.May -> "May"
+        Time.Jun -> "June"
+        Time.Jul -> "July"
+        Time.Aug -> "August"
+        Time.Sep -> "September"
+        Time.Oct -> "October"
+        Time.Nov -> "November"
+        Time.Dec -> "December"
+
+
+monthToShortName : Time.Month -> String
+monthToShortName m =
+    case m of
+        Time.Jan -> "Jan"
+        Time.Feb -> "Feb"
+        Time.Mar -> "Mar"
+        Time.Apr -> "Apr"
+        Time.May -> "May"
+        Time.Jun -> "Jun"
+        Time.Jul -> "Jul"
+        Time.Aug -> "Aug"
+        Time.Sep -> "Sep"
+        Time.Oct -> "Oct"
+        Time.Nov -> "Nov"
+        Time.Dec -> "Dec"
+
+
+weekdayToLongName : Time.Weekday -> String
+weekdayToLongName w =
+    case w of
+        Time.Mon -> "Monday"
+        Time.Tue -> "Tuesday"
+        Time.Wed -> "Wednesday"
+        Time.Thu -> "Thursday"
+        Time.Fri -> "Friday"
+        Time.Sat -> "Saturday"
+        Time.Sun -> "Sunday"
+
+
+weekdayToShortName : Time.Weekday -> String
+weekdayToShortName w =
+    case w of
+        Time.Mon -> "Mon"
+        Time.Tue -> "Tue"
+        Time.Wed -> "Wed"
+        Time.Thu -> "Thu"
+        Time.Fri -> "Fri"
+        Time.Sat -> "Sat"
+        Time.Sun -> "Sun"
+
+
+weekdayToNarrowName : Time.Weekday -> String
+weekdayToNarrowName w =
+    case w of
+        Time.Mon -> "M"
+        Time.Tue -> "T"
+        Time.Wed -> "W"
+        Time.Thu -> "T"
+        Time.Fri -> "F"
+        Time.Sat -> "S"
+        Time.Sun -> "S"
+
+
+padLeft : Int -> Char -> String -> String
+padLeft minLen padChar str =
+    let
+        padStr = String.fromChar padChar
+        needed = minLen - String.length str
+    in
+    if needed <= 0 then
+        str
+    else
+        String.repeat needed padStr ++ str

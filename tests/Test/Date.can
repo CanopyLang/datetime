@@ -1,0 +1,761 @@
+module Test.Date exposing (main, tests)
+
+import Basics exposing (..)
+import Date
+import List
+import Maybe exposing (Maybe(..))
+import String
+import Test exposing (..)
+import Expect
+import Time
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "Date Tests"
+        [ createTests
+        , extractTests
+        , isoStringTests
+        , arithmeticTests
+        , diffTests
+        , compareTests
+        , rangeTests
+        , boundaryTests
+        , leapYearTests
+        , weekdayTests
+        , weekOfYearTests
+        , dayOfYearTests
+        , daysInMonthTests
+        , fromPosixTests
+        , toPosixTests
+        , rataDieTests
+        , clampedTests
+        , edgeCaseTests
+        ]
+
+
+createTests : Test
+createTests =
+    describe "fromCalendarDate"
+        [ test "valid date" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Mar 8 of
+                    Just date ->
+                        Expect.equal 8 (Date.day date)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "Feb 29 in leap year" <|
+            \() ->
+                case Date.fromCalendarDate 2024 Time.Feb 29 of
+                    Just date ->
+                        Expect.equal 29 (Date.day date)
+
+                    Nothing ->
+                        Expect.fail "Expected Just for leap year Feb 29"
+        , test "Feb 29 in non-leap year" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Feb 29 of
+                    Just _ ->
+                        Expect.fail "Expected Nothing for non-leap Feb 29"
+
+                    Nothing ->
+                        Expect.pass
+        , test "day 0 invalid" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Jan 0 of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "day 32 invalid" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Jan 32 of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "Apr 31 invalid" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Apr 31 of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "Apr 30 valid" <|
+            \() ->
+                case Date.fromCalendarDate 2026 Time.Apr 30 of
+                    Just date ->
+                        Expect.equal 30 (Date.day date)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "all 12 months can be created" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    results = List.map (\m -> Date.fromCalendarDate 2026 m 1) months
+                    allJust = List.all isJust results
+                in
+                Expect.true "all months valid with day 1" allJust
+        ]
+
+
+extractTests : Test
+extractTests =
+    describe "extract components"
+        [ test "year" <|
+            \() ->
+                Expect.equal 2026 (Date.year (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "month" <|
+            \() ->
+                Expect.equal Time.Mar (Date.month (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "day" <|
+            \() ->
+                Expect.equal 8 (Date.day (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "year round trip for each month" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    years = List.map (\m -> Date.year (Date.fromCalendarDateClamped 2026 m 15)) months
+                    allCorrect = List.all (\y -> y == 2026) years
+                in
+                Expect.true "all years are 2026" allCorrect
+        , test "month extraction round trip" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    extracted = List.map (\m -> Date.month (Date.fromCalendarDateClamped 2026 m 15)) months
+                in
+                Expect.equal months extracted
+        ]
+
+
+isoStringTests : Test
+isoStringTests =
+    describe "ISO string"
+        [ test "toIsoString" <|
+            \() ->
+                Expect.equal "2026-03-08" (Date.toIsoString (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "toIsoString single digit month and day" <|
+            \() ->
+                Expect.equal "2026-01-01" (Date.toIsoString (Date.fromCalendarDateClamped 2026 Time.Jan 1))
+        , test "fromIsoString valid" <|
+            \() ->
+                case Date.fromIsoString "2026-03-08" of
+                    Just date ->
+                        Expect.equal "2026-03-08" (Date.toIsoString date)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "fromIsoString invalid format" <|
+            \() ->
+                case Date.fromIsoString "not-a-date" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "fromIsoString invalid date" <|
+            \() ->
+                case Date.fromIsoString "2026-02-30" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "fromIsoString round trip" <|
+            \() ->
+                case Date.fromIsoString "2024-02-29" of
+                    Just date ->
+                        Expect.equal "2024-02-29" (Date.toIsoString date)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "fromIsoString invalid month" <|
+            \() ->
+                case Date.fromIsoString "2026-13-01" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "fromIsoString invalid month 0" <|
+            \() ->
+                case Date.fromIsoString "2026-00-01" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        ]
+
+
+arithmeticTests : Test
+arithmeticTests =
+    describe "arithmetic"
+        [ test "addDays 7" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.equal "2026-03-08" (Date.toIsoString (Date.addDays 7 d))
+        , test "addDays negative" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2026-03-01" (Date.toIsoString (Date.addDays -7 d))
+        , test "addDays across month boundary" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Jan 28
+                in
+                Expect.equal "2026-02-04" (Date.toIsoString (Date.addDays 7 d))
+        , test "addMonths 1 from Jan 31" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Jan 31
+                in
+                Expect.equal "2026-02-28" (Date.toIsoString (Date.addMonths 1 d))
+        , test "addMonths 1 from Jan 31 in leap year" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2024 Time.Jan 31
+                in
+                Expect.equal "2024-02-29" (Date.toIsoString (Date.addMonths 1 d))
+        , test "addMonths 12" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2027-03-08" (Date.toIsoString (Date.addMonths 12 d))
+        , test "addMonths negative" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                in
+                Expect.equal "2026-02-28" (Date.toIsoString (Date.addMonths -1 d))
+        , test "addYears 1 from Feb 29" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2024 Time.Feb 29
+                in
+                Expect.equal "2025-02-28" (Date.toIsoString (Date.addYears 1 d))
+        , test "addYears 4 from Feb 29" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2024 Time.Feb 29
+                in
+                Expect.equal "2028-02-29" (Date.toIsoString (Date.addYears 4 d))
+        , test "addMonths 0" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2026-03-08" (Date.toIsoString (Date.addMonths 0 d))
+        , test "addDays 0" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2026-03-08" (Date.toIsoString (Date.addDays 0 d))
+        ]
+
+
+diffTests : Test
+diffTests =
+    describe "diff"
+        [ test "diffDays positive" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal 7 (Date.diffDays d1 d2)
+        , test "diffDays negative" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.equal -7 (Date.diffDays d1 d2)
+        , test "diffDays same" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal 0 (Date.diffDays d d)
+        , test "diffMonths same day" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Jan 15
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Apr 15
+                in
+                Expect.equal 3 (Date.diffMonths d1 d2)
+        , test "diffMonths partial month" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Jan 20
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Feb 15
+                in
+                Expect.equal 0 (Date.diffMonths d1 d2)
+        , test "diffMonths negative" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Apr 15
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Jan 15
+                in
+                Expect.equal -3 (Date.diffMonths d1 d2)
+        , test "diffMonths negative partial" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Feb 15
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Jan 20
+                in
+                Expect.equal 0 (Date.diffMonths d1 d2)
+        , test "diffYears" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2020 Time.Jan 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Jan 1
+                in
+                Expect.equal 6 (Date.diffYears d1 d2)
+        , test "diffYears partial" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2020 Time.Jun 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Jan 1
+                in
+                Expect.equal 5 (Date.diffYears d1 d2)
+        ]
+
+
+compareTests : Test
+compareTests =
+    describe "compare"
+        [ test "LT" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal LT (Date.compare d1 d2)
+        , test "GT" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.equal GT (Date.compare d1 d2)
+        , test "EQ" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal EQ (Date.compare d d)
+        , test "isBefore true" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.true "d1 is before d2" (Date.isBefore d1 d2)
+        , test "isBefore false" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.false "d1 is not before d2" (Date.isBefore d1 d2)
+        , test "isAfter true" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.true "d1 is after d2" (Date.isAfter d1 d2)
+        , test "isBetween true" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 15
+                in
+                Expect.true "d is between" (Date.isBetween low high d)
+        , test "isBetween inclusive low" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                in
+                Expect.true "d equals low" (Date.isBetween low high low)
+        , test "isBetween inclusive high" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                in
+                Expect.true "d equals high" (Date.isBetween low high high)
+        , test "isBetween false" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                    d = Date.fromCalendarDateClamped 2026 Time.Apr 15
+                in
+                Expect.false "d is not between" (Date.isBetween low high d)
+        , test "min" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2026-03-01" (Date.toIsoString (Date.min d1 d2))
+        , test "max" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal "2026-03-08" (Date.toIsoString (Date.max d1 d2))
+        , test "clamp below" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                    d = Date.fromCalendarDateClamped 2026 Time.Feb 15
+                in
+                Expect.equal "2026-03-01" (Date.toIsoString (Date.clamp low high d))
+        , test "clamp above" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                    d = Date.fromCalendarDateClamped 2026 Time.Apr 15
+                in
+                Expect.equal "2026-03-31" (Date.toIsoString (Date.clamp low high d))
+        , test "clamp within" <|
+            \() ->
+                let
+                    low = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    high = Date.fromCalendarDateClamped 2026 Time.Mar 31
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 15
+                in
+                Expect.equal "2026-03-15" (Date.toIsoString (Date.clamp low high d))
+        ]
+
+
+rangeTests : Test
+rangeTests =
+    describe "range"
+        [ test "weekly range" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    end = Date.fromCalendarDateClamped 2026 Time.Mar 22
+                    dates = Date.range 7 start end
+                in
+                Expect.equal
+                    [ "2026-03-01", "2026-03-08", "2026-03-15", "2026-03-22" ]
+                    (List.map Date.toIsoString dates)
+        , test "daily range" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    end = Date.fromCalendarDateClamped 2026 Time.Mar 3
+                    dates = Date.range 1 start end
+                in
+                Expect.equal 3 (List.length dates)
+        , test "step 0 returns empty" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                    end = Date.fromCalendarDateClamped 2026 Time.Mar 22
+                in
+                Expect.equal [] (Date.range 0 start end)
+        , test "start after end returns empty" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 22
+                    end = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.equal [] (Date.range 1 start end)
+        , test "single day range" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 1
+                in
+                Expect.equal [ "2026-03-01" ] (List.map Date.toIsoString (Date.range 1 d d))
+        ]
+
+
+boundaryTests : Test
+boundaryTests =
+    describe "boundaries"
+        [ test "startOfMonth" <|
+            \() ->
+                Expect.equal "2026-03-01"
+                    (Date.toIsoString (Date.startOfMonth (Date.fromCalendarDateClamped 2026 Time.Mar 15)))
+        , test "endOfMonth March" <|
+            \() ->
+                Expect.equal "2026-03-31"
+                    (Date.toIsoString (Date.endOfMonth (Date.fromCalendarDateClamped 2026 Time.Mar 15)))
+        , test "endOfMonth Feb non-leap" <|
+            \() ->
+                Expect.equal "2026-02-28"
+                    (Date.toIsoString (Date.endOfMonth (Date.fromCalendarDateClamped 2026 Time.Feb 1)))
+        , test "endOfMonth Feb leap" <|
+            \() ->
+                Expect.equal "2024-02-29"
+                    (Date.toIsoString (Date.endOfMonth (Date.fromCalendarDateClamped 2024 Time.Feb 1)))
+        , test "startOfYear" <|
+            \() ->
+                Expect.equal "2026-01-01"
+                    (Date.toIsoString (Date.startOfYear (Date.fromCalendarDateClamped 2026 Time.Jun 15)))
+        , test "endOfYear" <|
+            \() ->
+                Expect.equal "2026-12-31"
+                    (Date.toIsoString (Date.endOfYear (Date.fromCalendarDateClamped 2026 Time.Jun 15)))
+        , test "startOfWeek" <|
+            \() ->
+                -- 2026-03-08 is Sunday, so Monday of that week is 2026-03-02
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal Time.Mon (Date.weekday (Date.startOfWeek d))
+        , test "startOfWeek on Monday" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 2
+                in
+                Expect.equal "2026-03-02" (Date.toIsoString (Date.startOfWeek d))
+        ]
+
+
+leapYearTests : Test
+leapYearTests =
+    describe "leap year"
+        [ test "2024 is leap" <|
+            \() ->
+                Expect.true "2024 is leap" (Date.isLeapYear (Date.fromCalendarDateClamped 2024 Time.Jan 1))
+        , test "2026 is not leap" <|
+            \() ->
+                Expect.false "2026 is not leap" (Date.isLeapYear (Date.fromCalendarDateClamped 2026 Time.Jan 1))
+        , test "2000 is leap" <|
+            \() ->
+                Expect.true "2000 is leap" (Date.isLeapYear (Date.fromCalendarDateClamped 2000 Time.Jan 1))
+        , test "1900 is not leap" <|
+            \() ->
+                Expect.false "1900 is not leap" (Date.isLeapYear (Date.fromCalendarDateClamped 1900 Time.Jan 1))
+        ]
+
+
+weekdayTests : Test
+weekdayTests =
+    describe "weekday"
+        [ test "2026-03-08 is Sunday" <|
+            \() ->
+                Expect.equal Time.Sun (Date.weekday (Date.fromCalendarDateClamped 2026 Time.Mar 8))
+        , test "2026-03-02 is Monday" <|
+            \() ->
+                Expect.equal Time.Mon (Date.weekday (Date.fromCalendarDateClamped 2026 Time.Mar 2))
+        , test "2024-01-01 is Monday" <|
+            \() ->
+                Expect.equal Time.Mon (Date.weekday (Date.fromCalendarDateClamped 2024 Time.Jan 1))
+        , test "all 7 weekdays in a week" <|
+            \() ->
+                let
+                    start = Date.fromCalendarDateClamped 2026 Time.Mar 2
+                    days = List.map (\n -> Date.weekday (Date.addDays n start)) (List.range 0 6)
+                in
+                Expect.equal
+                    [ Time.Mon, Time.Tue, Time.Wed, Time.Thu, Time.Fri, Time.Sat, Time.Sun ]
+                    days
+        ]
+
+
+weekOfYearTests : Test
+weekOfYearTests =
+    describe "weekOfYear"
+        [ test "Jan 1 2026" <|
+            \() ->
+                Expect.equal 1 (Date.weekOfYear (Date.fromCalendarDateClamped 2026 Time.Jan 1))
+        , test "Dec 31 2026" <|
+            \() ->
+                Expect.equal 53 (Date.weekOfYear (Date.fromCalendarDateClamped 2026 Time.Dec 31))
+        , test "Jan 1 2024 (Monday)" <|
+            \() ->
+                Expect.equal 1 (Date.weekOfYear (Date.fromCalendarDateClamped 2024 Time.Jan 1))
+        ]
+
+
+dayOfYearTests : Test
+dayOfYearTests =
+    describe "dayOfYear"
+        [ test "Jan 1" <|
+            \() ->
+                Expect.equal 1 (Date.dayOfYear (Date.fromCalendarDateClamped 2026 Time.Jan 1))
+        , test "Dec 31 non-leap" <|
+            \() ->
+                Expect.equal 365 (Date.dayOfYear (Date.fromCalendarDateClamped 2026 Time.Dec 31))
+        , test "Dec 31 leap" <|
+            \() ->
+                Expect.equal 366 (Date.dayOfYear (Date.fromCalendarDateClamped 2024 Time.Dec 31))
+        , test "Mar 1 non-leap" <|
+            \() ->
+                Expect.equal 60 (Date.dayOfYear (Date.fromCalendarDateClamped 2026 Time.Mar 1))
+        , test "Mar 1 leap" <|
+            \() ->
+                Expect.equal 61 (Date.dayOfYear (Date.fromCalendarDateClamped 2024 Time.Mar 1))
+        ]
+
+
+daysInMonthTests : Test
+daysInMonthTests =
+    describe "daysInMonth"
+        [ test "March has 31" <|
+            \() ->
+                Expect.equal 31 (Date.daysInMonth (Date.fromCalendarDateClamped 2026 Time.Mar 1))
+        , test "April has 30" <|
+            \() ->
+                Expect.equal 30 (Date.daysInMonth (Date.fromCalendarDateClamped 2026 Time.Apr 1))
+        , test "Feb non-leap has 28" <|
+            \() ->
+                Expect.equal 28 (Date.daysInMonth (Date.fromCalendarDateClamped 2026 Time.Feb 1))
+        , test "Feb leap has 29" <|
+            \() ->
+                Expect.equal 29 (Date.daysInMonth (Date.fromCalendarDateClamped 2024 Time.Feb 1))
+        , test "all months" <|
+            \() ->
+                let
+                    months = [ Time.Jan, Time.Feb, Time.Mar, Time.Apr, Time.May, Time.Jun
+                             , Time.Jul, Time.Aug, Time.Sep, Time.Oct, Time.Nov, Time.Dec ]
+                    daysList = List.map (\m -> Date.daysInMonth (Date.fromCalendarDateClamped 2026 m 1)) months
+                in
+                Expect.equal [ 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 ] daysList
+        ]
+
+
+fromPosixTests : Test
+fromPosixTests =
+    describe "fromPosix"
+        [ test "epoch" <|
+            \() ->
+                let
+                    d = Date.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal "1970-01-01" (Date.toIsoString d)
+        , test "known date" <|
+            \() ->
+                -- 2026-03-08 12:00 UTC = 1772971200000
+                let
+                    d = Date.fromPosix Time.utc (Time.millisToPosix 1772971200000)
+                in
+                Expect.equal 2026 (Date.year d)
+        ]
+
+
+toPosixTests : Test
+toPosixTests =
+    describe "toPosixAtMidnight"
+        [ test "epoch" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 1970 Time.Jan 1
+                in
+                Expect.equal 0 (Time.posixToMillis (Date.toPosixAtMidnight d))
+        , test "known date" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 1970 Time.Jan 2
+                in
+                Expect.equal 86400000 (Time.posixToMillis (Date.toPosixAtMidnight d))
+        ]
+
+
+rataDieTests : Test
+rataDieTests =
+    describe "Rata Die round trip"
+        [ test "round trip via fromRataDie and toRataDie" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    rd = Date.toRataDie d
+                    d2 = Date.fromRataDie rd
+                in
+                Expect.equal "2026-03-08" (Date.toIsoString d2)
+        , test "toRataDie is stable" <|
+            \() ->
+                let
+                    d1 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                    d2 = Date.fromCalendarDateClamped 2026 Time.Mar 8
+                in
+                Expect.equal (Date.toRataDie d1) (Date.toRataDie d2)
+        ]
+
+
+clampedTests : Test
+clampedTests =
+    describe "fromCalendarDateClamped"
+        [ test "clamps high day" <|
+            \() ->
+                Expect.equal 28 (Date.day (Date.fromCalendarDateClamped 2026 Time.Feb 31))
+        , test "clamps low day" <|
+            \() ->
+                Expect.equal 1 (Date.day (Date.fromCalendarDateClamped 2026 Time.Mar 0))
+        , test "clamps negative day" <|
+            \() ->
+                Expect.equal 1 (Date.day (Date.fromCalendarDateClamped 2026 Time.Mar -5))
+        , test "valid day unchanged" <|
+            \() ->
+                Expect.equal 15 (Date.day (Date.fromCalendarDateClamped 2026 Time.Mar 15))
+        ]
+
+
+edgeCaseTests : Test
+edgeCaseTests =
+    describe "edge cases"
+        [ test "year 1 Jan 1" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 1 Time.Jan 1
+                in
+                Expect.equal 1 (Date.year d)
+        , test "year 2000 Dec 31" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2000 Time.Dec 31
+                in
+                Expect.equal "2000-12-31" (Date.toIsoString d)
+        , test "addMonths across year boundary" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Nov 15
+                in
+                Expect.equal "2027-02-15" (Date.toIsoString (Date.addMonths 3 d))
+        , test "addMonths large number" <|
+            \() ->
+                let
+                    d = Date.fromCalendarDateClamped 2026 Time.Jan 1
+                in
+                Expect.equal 2036 (Date.year (Date.addMonths 120 d))
+        ]
+
+
+isJust : Maybe a -> Bool
+isJust m =
+    case m of
+        Just _ -> True
+        Nothing -> False

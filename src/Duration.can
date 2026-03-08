@@ -1,0 +1,323 @@
+module Duration exposing
+    ( Duration
+    , fromComponents
+    , fromMillis
+    , days
+    , hours
+    , minutes
+    , seconds
+    , milliseconds
+    , toMillis
+    , toSeconds
+    , toMinutes
+    , toHours
+    , toDays
+    , toComponents
+    , add
+    , subtract
+    , negate
+    , abs
+    , compare
+    , isZero
+    , isNegative
+    , scale
+    )
+
+
+{-| A span of time, stored as a total number of milliseconds.
+
+Durations represent fixed lengths of time (not calendar-relative spans
+like "1 month"). For calendar arithmetic, use `Date.addMonths` or
+`Date.addYears` instead.
+
+# Create
+@docs Duration, fromComponents, fromMillis, days, hours, minutes, seconds, milliseconds
+
+# Convert
+@docs toMillis, toSeconds, toMinutes, toHours, toDays, toComponents
+
+# Arithmetic
+@docs add, subtract, negate, abs, scale
+
+# Compare
+@docs compare, isZero, isNegative
+
+-}
+
+
+import Basics exposing (..)
+
+
+
+{-| A span of time, stored as a total number of milliseconds.
+The component accessors (days, hours, etc.) are computed from this total.
+Durations can be negative (representing "before").
+-}
+type Duration
+    = Duration Int
+
+
+
+-- CREATE
+
+
+{-| Create a Duration from individual components. All components are
+added together (e.g., 1 day + 2 hours = 26 hours in millis).
+
+    fromComponents
+        { days = 1, hours = 2, minutes = 30, seconds = 0, milliseconds = 0 }
+
+-}
+fromComponents :
+    { days : Int
+    , hours : Int
+    , minutes : Int
+    , seconds : Int
+    , milliseconds : Int
+    }
+    -> Duration
+fromComponents c =
+    Duration
+        ( c.days * 86400000
+        + c.hours * 3600000
+        + c.minutes * 60000
+        + c.seconds * 1000
+        + c.milliseconds
+        )
+
+
+{-| Create a Duration from a total number of milliseconds.
+
+    fromMillis 3600000  -- 1 hour
+
+-}
+fromMillis : Int -> Duration
+fromMillis ms =
+    Duration ms
+
+
+{-| Create a Duration of the given number of days.
+
+    days 7  -- one week
+
+-}
+days : Int -> Duration
+days n =
+    Duration (n * 86400000)
+
+
+{-| Create a Duration of the given number of hours.
+
+    hours 2  -- two hours
+
+-}
+hours : Int -> Duration
+hours n =
+    Duration (n * 3600000)
+
+
+{-| Create a Duration of the given number of minutes.
+
+    minutes 30  -- half an hour
+
+-}
+minutes : Int -> Duration
+minutes n =
+    Duration (n * 60000)
+
+
+{-| Create a Duration of the given number of seconds.
+
+    seconds 90  -- 1.5 minutes
+
+-}
+seconds : Int -> Duration
+seconds n =
+    Duration (n * 1000)
+
+
+{-| Create a Duration of the given number of milliseconds.
+
+    milliseconds 500  -- half a second
+
+-}
+milliseconds : Int -> Duration
+milliseconds n =
+    Duration n
+
+
+
+-- CONVERT
+
+
+{-| Get the total number of milliseconds in the Duration.
+
+    toMillis (hours 2) == 7200000
+
+-}
+toMillis : Duration -> Int
+toMillis (Duration ms) =
+    ms
+
+
+{-| Get the total number of seconds (truncated) in the Duration.
+
+    toSeconds (minutes 2) == 120
+
+-}
+toSeconds : Duration -> Int
+toSeconds (Duration ms) =
+    ms // 1000
+
+
+{-| Get the total number of minutes (truncated) in the Duration.
+
+    toMinutes (hours 2) == 120
+
+-}
+toMinutes : Duration -> Int
+toMinutes (Duration ms) =
+    ms // 60000
+
+
+{-| Get the total number of hours (truncated) in the Duration.
+
+    toHours (days 1) == 24
+
+-}
+toHours : Duration -> Int
+toHours (Duration ms) =
+    ms // 3600000
+
+
+{-| Get the total number of days (truncated) in the Duration.
+
+    toDays (hours 48) == 2
+
+-}
+toDays : Duration -> Int
+toDays (Duration ms) =
+    ms // 86400000
+
+
+{-| Break a Duration into components. The components are normalized:
+hours 0-23, minutes 0-59, seconds 0-59, milliseconds 0-999.
+Days get the remainder. Signs are consistent (all positive or all negative).
+
+    toComponents (fromMillis 90061001)
+    == { days = 1, hours = 1, minutes = 1, seconds = 1, milliseconds = 1 }
+
+-}
+toComponents :
+    Duration
+    -> { days : Int
+       , hours : Int
+       , minutes : Int
+       , seconds : Int
+       , milliseconds : Int
+       }
+toComponents (Duration ms) =
+    let
+        absMs = Basics.abs ms
+        sign = if ms < 0 then -1 else 1
+        d = absMs // 86400000
+        remaining1 = absMs - d * 86400000
+        h = remaining1 // 3600000
+        remaining2 = remaining1 - h * 3600000
+        m = remaining2 // 60000
+        remaining3 = remaining2 - m * 60000
+        s = remaining3 // 1000
+        msLeft = remaining3 - s * 1000
+    in
+    { days = sign * d
+    , hours = sign * h
+    , minutes = sign * m
+    , seconds = sign * s
+    , milliseconds = sign * msLeft
+    }
+
+
+
+-- ARITHMETIC
+
+
+{-| Add two Durations.
+
+    add (hours 1) (minutes 30)  -- 1 hour 30 minutes
+
+-}
+add : Duration -> Duration -> Duration
+add (Duration ms1) (Duration ms2) =
+    Duration (ms1 + ms2)
+
+
+{-| Subtract the second Duration from the first.
+
+    subtract (hours 2) (minutes 30)  -- 1 hour 30 minutes
+
+-}
+subtract : Duration -> Duration -> Duration
+subtract (Duration ms1) (Duration ms2) =
+    Duration (ms1 - ms2)
+
+
+{-| Negate a Duration (flip the sign).
+
+    negate (hours 3)  -- -3 hours
+
+-}
+negate : Duration -> Duration
+negate (Duration ms) =
+    Duration (Basics.negate ms)
+
+
+{-| Get the absolute value of a Duration.
+
+    abs (hours -3) == hours 3
+
+-}
+abs : Duration -> Duration
+abs (Duration ms) =
+    Duration (Basics.abs ms)
+
+
+{-| Compare two Durations by their total milliseconds.
+
+    compare (hours 1) (minutes 90)  -- LT
+
+-}
+compare : Duration -> Duration -> Order
+compare (Duration ms1) (Duration ms2) =
+    Basics.compare ms1 ms2
+
+
+{-| Check if a Duration is zero.
+
+    isZero (fromMillis 0) == True
+    isZero (hours 1) == False
+
+-}
+isZero : Duration -> Bool
+isZero (Duration ms) =
+    ms == 0
+
+
+{-| Check if a Duration is negative.
+
+    isNegative (hours -1) == True
+    isNegative (hours 1) == False
+
+-}
+isNegative : Duration -> Bool
+isNegative (Duration ms) =
+    ms < 0
+
+
+{-| Multiply a Duration by a scalar.
+
+    scale 2 (hours 3) == hours 6
+
+-}
+scale : Int -> Duration -> Duration
+scale n (Duration ms) =
+    Duration (n * ms)

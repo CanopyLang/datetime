@@ -1,0 +1,198 @@
+module DateTime.Relative exposing
+    ( format
+    , defaultRelativeOptions
+    , autoFormat
+    , since
+    , RelativeOptions
+    , NumericStyle(..)
+    , RelativeStyle(..)
+    , Unit(..)
+    )
+
+
+{-| Relative time formatting: "3 hours ago", "in 2 days", "yesterday".
+
+Uses the browser's `Intl.RelativeTimeFormat` API for locale-aware output.
+
+# Format
+@docs format, autoFormat
+
+# Compute
+@docs since
+
+# Configuration
+@docs defaultRelativeOptions, RelativeOptions, NumericStyle, RelativeStyle, Unit
+
+-}
+
+
+import Basics exposing (..)
+import DateTime exposing (DateTime)
+import Duration exposing (Duration)
+import Task exposing (Task)
+import Time
+
+foreign import javascript "external/relative.js" as RelativeFFI
+
+
+{-| Configuration for relative time formatting via Intl.RelativeTimeFormat. -}
+type alias RelativeOptions =
+    { locale : String
+    , numeric : NumericStyle
+    , style : RelativeStyle
+    }
+
+
+{-| Whether to always use numeric output or allow prose like "yesterday". -}
+type NumericStyle
+    = Always
+    | Auto
+
+
+{-| The length of the formatted output. -}
+type RelativeStyle
+    = RelativeLong
+    | RelativeShort
+    | RelativeNarrow
+
+
+{-| The time unit for relative formatting. -}
+type Unit
+    = Years
+    | Quarters
+    | Months
+    | Weeks
+    | Days
+    | Hours
+    | Minutes
+    | Seconds
+
+
+{-| Default relative time options: locale "en-US", numeric Always,
+style RelativeLong.
+-}
+defaultRelativeOptions : RelativeOptions
+defaultRelativeOptions =
+    { locale = "en-US"
+    , numeric = Always
+    , style = RelativeLong
+    }
+
+
+{-| Format a Duration as a relative time string using Intl.RelativeTimeFormat.
+The Unit determines the granularity. The Duration is converted to that
+unit (truncated) for display.
+
+    format defaultRelativeOptions Hours (Duration.hours -3)
+    -- Task.succeed "3 hours ago"
+
+    format { defaultRelativeOptions | numeric = Auto } Days (Duration.days -1)
+    -- Task.succeed "yesterday"
+
+-}
+format : RelativeOptions -> Unit -> Duration -> Task x String
+format opts unit duration =
+    let
+        value = durationToUnit unit duration
+        unitStr = unitToString unit
+        numericStr = numericStyleToString opts.numeric
+        styleStr = relativeStyleToString opts.style
+    in
+    Task.succeed (RelativeFFI.formatRelative opts.locale numericStr styleStr value unitStr)
+
+
+{-| Automatically choose the best unit for display based on the
+magnitude of the Duration.
+
+For example, 90 seconds becomes "2 minutes ago", 25 hours becomes
+"1 day ago".
+
+    autoFormat defaultRelativeOptions (Duration.hours -3)
+    -- Task.succeed "3 hours ago"
+
+-}
+autoFormat : RelativeOptions -> Duration -> Task x String
+autoFormat opts duration =
+    let
+        absMs = Basics.abs (Duration.toMillis duration)
+        unit = chooseUnit absMs
+    in
+    format opts unit duration
+
+
+{-| Compute the relative Duration from a reference DateTime to a
+target DateTime.
+
+    since referenceDateTime targetDateTime
+    -- If target is 3 hours after reference, returns Duration.hours 3
+
+-}
+since : DateTime -> DateTime -> Duration
+since ref target =
+    DateTime.diff ref target
+
+
+
+-- INTERNAL
+
+
+durationToUnit : Unit -> Duration -> Int
+durationToUnit unit duration =
+    let
+        ms = Duration.toMillis duration
+    in
+    case unit of
+        Seconds -> ms // 1000
+        Minutes -> ms // 60000
+        Hours -> ms // 3600000
+        Days -> ms // 86400000
+        Weeks -> ms // 604800000
+        Months -> ms // 2592000000
+        Quarters -> ms // 7776000000
+        Years -> ms // 31536000000
+
+
+unitToString : Unit -> String
+unitToString unit =
+    case unit of
+        Years -> "year"
+        Quarters -> "quarter"
+        Months -> "month"
+        Weeks -> "week"
+        Days -> "day"
+        Hours -> "hour"
+        Minutes -> "minute"
+        Seconds -> "second"
+
+
+numericStyleToString : NumericStyle -> String
+numericStyleToString style =
+    case style of
+        Always -> "always"
+        Auto -> "auto"
+
+
+relativeStyleToString : RelativeStyle -> String
+relativeStyleToString style =
+    case style of
+        RelativeLong -> "long"
+        RelativeShort -> "short"
+        RelativeNarrow -> "narrow"
+
+
+chooseUnit : Int -> Unit
+chooseUnit absMs =
+    if absMs < 60000 then
+        Seconds
+    else if absMs < 3600000 then
+        Minutes
+    else if absMs < 86400000 then
+        Hours
+    else if absMs < 604800000 then
+        Days
+    else if absMs < 2592000000 then
+        Weeks
+    else if absMs < 31536000000 then
+        Months
+    else
+        Years

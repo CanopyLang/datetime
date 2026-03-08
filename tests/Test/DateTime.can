@@ -1,0 +1,395 @@
+module Test.DateTime exposing (main, tests)
+
+import Basics exposing (..)
+import Date
+import DateTime
+import Duration
+import Maybe exposing (Maybe(..))
+import Test exposing (..)
+import Expect
+import Time
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "DateTime Tests"
+        [ createTests
+        , extractTests
+        , isoStringTests
+        , arithmeticTests
+        , compareTests
+        , zoneTests
+        , fromComponentsTests
+        , parseTests
+        ]
+
+
+createTests : Test
+createTests =
+    describe "fromPosix"
+        [ test "epoch in UTC" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal 1970 (DateTime.toYear dt)
+        , test "known date" <|
+            \() ->
+                let
+                    -- 2026-03-08 14:30:00 UTC
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 1772980200000)
+                in
+                Expect.equal 14 (DateTime.toHour dt)
+        ]
+
+
+extractTests : Test
+extractTests =
+    describe "extract components"
+        (let
+            -- 2024-02-29 15:30:45.123 UTC
+            dt = DateTime.fromPosix Time.utc (Time.millisToPosix 1709220645123)
+         in
+         [ test "year" <|
+            \() -> Expect.equal 2024 (DateTime.toYear dt)
+         , test "month" <|
+            \() -> Expect.equal Time.Feb (DateTime.toMonth dt)
+         , test "day" <|
+            \() -> Expect.equal 29 (DateTime.toDay dt)
+         , test "weekday" <|
+            \() -> Expect.equal Time.Thu (DateTime.toWeekday dt)
+         , test "hour" <|
+            \() -> Expect.equal 15 (DateTime.toHour dt)
+         , test "minute" <|
+            \() -> Expect.equal 30 (DateTime.toMinute dt)
+         , test "second" <|
+            \() -> Expect.equal 45 (DateTime.toSecond dt)
+         , test "millis" <|
+            \() -> Expect.equal 123 (DateTime.toMillis dt)
+         ]
+        )
+
+
+isoStringTests : Test
+isoStringTests =
+    describe "ISO string"
+        [ test "toIsoString epoch" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal "1970-01-01T00:00:00Z" (DateTime.toIsoString dt)
+        , test "fromIsoString valid Z" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T14:30:00Z" of
+                    Just dt ->
+                        Expect.equal 14 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "fromIsoString valid offset" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T14:30:00+05:00" of
+                    Just dt ->
+                        -- 14:30 + 05:00 = UTC 09:30
+                        Expect.equal 9 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "fromIsoString negative offset" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T14:30:00-05:00" of
+                    Just dt ->
+                        -- 14:30 - (-05:00) = UTC 19:30
+                        Expect.equal 19 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "fromIsoString invalid" <|
+            \() ->
+                case DateTime.fromIsoString "not-a-datetime" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "fromIsoString hour:minute only" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T14:30Z" of
+                    Just dt ->
+                        Expect.equal 14 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "round trip" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T14:30:00Z" of
+                    Just dt ->
+                        Expect.equal "2026-03-08T14:30:00Z" (DateTime.toIsoString dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        ]
+
+
+arithmeticTests : Test
+arithmeticTests =
+    describe "arithmetic"
+        [ test "add hours" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    dt2 = DateTime.add (Duration.hours 2) dt
+                in
+                Expect.equal 2 (DateTime.toHour dt2)
+        , test "subtract hours" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 7200000)
+                    dt2 = DateTime.subtract (Duration.hours 2) dt
+                in
+                Expect.equal 0 (DateTime.toHour dt2)
+        , test "diff" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 7200000)
+                in
+                Expect.equal 7200000 (Duration.toMillis (DateTime.diff dt1 dt2))
+        , test "diff negative" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 7200000)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal -7200000 (Duration.toMillis (DateTime.diff dt1 dt2))
+        , test "toDate" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal "1970-01-01" (Date.toIsoString (DateTime.toDate dt))
+        , test "toPosix" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 12345)
+                in
+                Expect.equal 12345 (Time.posixToMillis (DateTime.toPosix dt))
+        ]
+
+
+compareTests : Test
+compareTests =
+    describe "compare"
+        [ test "LT" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                in
+                Expect.equal LT (DateTime.compare dt1 dt2)
+        , test "GT" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal GT (DateTime.compare dt1 dt2)
+        , test "EQ" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal EQ (DateTime.compare dt dt)
+        , test "isBefore" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                in
+                Expect.true "is before" (DateTime.isBefore dt1 dt2)
+        , test "isAfter" <|
+            \() ->
+                let
+                    dt1 = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                    dt2 = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.true "is after" (DateTime.isAfter dt1 dt2)
+        , test "isBetween" <|
+            \() ->
+                let
+                    low = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    high = DateTime.fromPosix Time.utc (Time.millisToPosix 2000)
+                    mid = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                in
+                Expect.true "is between" (DateTime.isBetween low high mid)
+        , test "isBetween false" <|
+            \() ->
+                let
+                    low = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    high = DateTime.fromPosix Time.utc (Time.millisToPosix 1000)
+                    outside = DateTime.fromPosix Time.utc (Time.millisToPosix 2000)
+                in
+                Expect.false "not between" (DateTime.isBetween low high outside)
+        ]
+
+
+zoneTests : Test
+zoneTests =
+    describe "zone operations"
+        [ test "inZone preserves posix" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    ist = Time.customZone 330 []
+                    dt2 = DateTime.inZone ist dt
+                in
+                Expect.equal 0 (Time.posixToMillis (DateTime.toPosix dt2))
+        , test "inZone changes hour display" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                    plus5 = Time.customZone 300 []
+                    dt2 = DateTime.inZone plus5 dt
+                in
+                Expect.equal 5 (DateTime.toHour dt2)
+        , test "toZone returns the zone" <|
+            \() ->
+                let
+                    dt = DateTime.fromPosix Time.utc (Time.millisToPosix 0)
+                in
+                Expect.equal 0 (Time.toHour (DateTime.toZone dt) (Time.millisToPosix 0))
+        ]
+
+
+fromComponentsTests : Test
+fromComponentsTests =
+    describe "fromComponents"
+        [ test "valid components" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 14, minute = 30, second = 0 } of
+                    Just dt ->
+                        Expect.equal 14 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "invalid date" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Feb, day = 30
+                    , hour = 14, minute = 30, second = 0 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid hour" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 24, minute = 0, second = 0 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid minute" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 14, minute = 60, second = 0 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid second" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 14, minute = 30, second = 60 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid negative hour" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = -1, minute = 30, second = 0 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "boundary hour 23" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 23, minute = 59, second = 59 } of
+                    Just dt ->
+                        Expect.equal 23 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        , test "midnight" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 0, minute = 0, second = 0 } of
+                    Just dt ->
+                        Expect.equal 0 (DateTime.toHour dt)
+
+                    Nothing ->
+                        Expect.fail "Expected Just"
+        ]
+
+
+parseTests : Test
+parseTests =
+    describe "parse edge cases"
+        [ test "invalid time in iso string" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08T25:00:00Z" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "missing T separator" <|
+            \() ->
+                case DateTime.fromIsoString "2026-03-08 14:30:00Z" of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid negative second" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 14, minute = 30, second = -1 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        , test "invalid negative minute" <|
+            \() ->
+                case DateTime.fromComponents Time.utc
+                    { year = 2026, month = Time.Mar, day = 8
+                    , hour = 14, minute = -1, second = 0 } of
+                    Just _ ->
+                        Expect.fail "Expected Nothing"
+
+                    Nothing ->
+                        Expect.pass
+        ]
