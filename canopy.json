@@ -3,7 +3,7 @@
     "name": "canopy/datetime",
     "summary": "Date, DateTime, and Duration types with formatting, arithmetic, parsing, and locale-aware display",
     "license": "BSD-3-Clause",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "exposed-modules": [
         "Date",
         "DateTime",
