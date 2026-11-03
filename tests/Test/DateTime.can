@@ -134,6 +134,33 @@ isoStringTests =
 
                     Nothing ->
                         Expect.fail "Expected Just"
+        , test "fromIsoString fractional seconds (Python isoformat)" <|
+            \() ->
+                Expect.equal (Just 1772980200123)
+                    (DateTime.fromIsoString "2026-03-08T15:30:00.123456+01:00" |> Maybe.map (DateTime.toPosix >> Time.posixToMillis))
+        , test "fromIsoString one fraction digit" <|
+            \() ->
+                Expect.equal (Just 1772980200500)
+                    (DateTime.fromIsoString "2026-03-08T14:30:00.5Z" |> Maybe.map (DateTime.toPosix >> Time.posixToMillis))
+        , test "fromIsoString bad fraction" <|
+            \() ->
+                Expect.equal Nothing (DateTime.fromIsoString "2026-03-08T14:30:00.x5Z")
+        , test "toIsoString keeps the zone's offset" <|
+            \() ->
+                Expect.equal "1970-01-01T01:00:00+01:00"
+                    (DateTime.toIsoString (DateTime.fromPosix (Time.customZone 60 []) (Time.millisToPosix 0)))
+        , test "toIsoString negative offset" <|
+            \() ->
+                Expect.equal "1969-12-31T19:30:00-04:30"
+                    (DateTime.toIsoString (DateTime.fromPosix (Time.customZone -270 []) (Time.millisToPosix 0)))
+        , test "toIsoString round trip through an offset" <|
+            \() ->
+                Expect.equal (Just 1772980200000)
+                    (DateTime.fromPosix (Time.customZone 120 []) (Time.millisToPosix 1772980200000)
+                        |> DateTime.toIsoString
+                        |> DateTime.fromIsoString
+                        |> Maybe.map (DateTime.toPosix >> Time.posixToMillis)
+                    )
         ]
 
 

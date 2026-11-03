@@ -137,6 +137,7 @@ now zone =
 - "2026-03-08T14:30:00Z"
 - "2026-03-08T14:30:00+05:00"
 - "2026-03-08T14:30:00-05:00"
+- fractional seconds, "2026-03-08T14:30:00.123456+01:00" (kept to the millisecond)
 
 Returns the DateTime in UTC zone.
 
@@ -152,10 +153,15 @@ fromIsoString str =
 -- CONVERT
 
 
-{-| Format a DateTime as an ISO 8601 string.
+{-| Format a DateTime as an ISO 8601 string: the wall-clock time in its zone with that zone's
+UTC offset (`Z` for UTC, else `+HH:MM` / `-HH:MM`), so the string always names the same instant.
+Milliseconds are dropped.
 
     toIsoString (fromPosix Time.utc (Time.millisToPosix 0))
     == "1970-01-01T00:00:00Z"
+
+    toIsoString (fromPosix (Time.customZone 60 []) (Time.millisToPosix 0))
+    == "1970-01-01T01:00:00+01:00"
 
 -}
 toIsoString : DateTime -> String
@@ -168,13 +174,29 @@ toIsoString dt =
         mn = Time.toMinute dt.zone dt.posix
         s = Time.toSecond dt.zone dt.posix
         yStr = padLeft 4 '0' (String.fromInt y)
-        mStr = padLeft 2 '0' (String.fromInt (monthToNumber m))
+        mStr = padLeft 2 '0' (String.fromInt (Date.monthToNumber m))
         dStr = padLeft 2 '0' (String.fromInt d)
         hStr = padLeft 2 '0' (String.fromInt h)
         mnStr = padLeft 2 '0' (String.fromInt mn)
         sStr = padLeft 2 '0' (String.fromInt s)
+        wallMillis = Time.posixToMillis (Date.toPosixAtMidnight (Date.fromPosix dt.zone dt.posix)) + h * 3600000 + mn * 60000 + s * 1000
+        posixMillis = Time.posixToMillis dt.posix
+        offsetMinutes = (wallMillis - (posixMillis - modBy 1000 posixMillis)) // 60000
     in
-    yStr ++ "-" ++ mStr ++ "-" ++ dStr ++ "T" ++ hStr ++ ":" ++ mnStr ++ ":" ++ sStr ++ "Z"
+    yStr ++ "-" ++ mStr ++ "-" ++ dStr ++ "T" ++ hStr ++ ":" ++ mnStr ++ ":" ++ sStr ++ offsetSuffix offsetMinutes
+
+
+{-| `Z` for UTC, else `+HH:MM` / `-HH:MM`. -}
+offsetSuffix : Int -> String
+offsetSuffix minutes =
+    if minutes == 0 then
+        "Z"
+    else
+        let
+            sign = if minutes > 0 then "+" else "-"
+            a = abs minutes
+        in
+        sign ++ padLeft 2 '0' (String.fromInt (a // 60)) ++ ":" ++ padLeft 2 '0' (String.fromInt (modBy 60 a))
 
 
 {-| Extract the Date portion of a DateTime.
@@ -364,23 +386,6 @@ inZone zone dt =
 -- INTERNAL
 
 
-monthToNumber : Time.Month -> Int
-monthToNumber m =
-    case m of
-        Time.Jan -> 1
-        Time.Feb -> 2
-        Time.Mar -> 3
-        Time.Apr -> 4
-        Time.May -> 5
-        Time.Jun -> 6
-        Time.Jul -> 7
-        Time.Aug -> 8
-        Time.Sep -> 9
-        Time.Oct -> 10
-        Time.Nov -> 11
-        Time.Dec -> 12
-
-
 padLeft : Int -> Char -> String -> String
 padLeft minLen padChar str =
     let
@@ -487,19 +492,40 @@ parseOffset str =
             Nothing
 
 
+{-| `"05.123456"` → `( "05", Just 123 )` (milliseconds, extra digits truncated); `"05"` →
+`( "05", Just 0 )`; a fraction that is not all digits → `Nothing`. -}
+splitFraction : String -> ( String, Maybe Int )
+splitFraction secStr =
+    case String.split "." secStr of
+        [ whole ] ->
+            ( whole, Just 0 )
+
+        [ whole, digits ] ->
+            if digits /= "" && String.all Char.isDigit digits then
+                ( whole, String.toInt (String.left 3 (digits ++ "00")) )
+            else
+                ( whole, Nothing )
+
+        _ ->
+            ( secStr, Nothing )
+
+
 parseTimeStr : Date.Date -> String -> Int -> Maybe DateTime
 parseTimeStr date timeStr offsetMinutes =
     let
         parts = String.split ":" timeStr
     in
     case parts of
-        [ hStr, mStr, sStr ] ->
-            case ( String.toInt hStr, String.toInt mStr, String.toInt sStr ) of
-                ( Just h, Just m, Just s ) ->
+        [ hStr, mStr, secStr ] ->
+            let
+                ( sStr, fraction ) = splitFraction secStr
+            in
+            case ( ( String.toInt hStr, String.toInt mStr ), ( String.toInt sStr, fraction ) ) of
+                ( ( Just h, Just m ), ( Just s, Just ms ) ) ->
                     if h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59 then
                         let
                             midnightMillis = Time.posixToMillis (Date.toPosixAtMidnight date)
-                            timeMillis = h * 3600000 + m * 60000 + s * 1000
+                            timeMillis = h * 3600000 + m * 60000 + s * 1000 + ms
                             utcMillis = midnightMillis + timeMillis - offsetMinutes * 60000
                         in
                         Just { posix = Time.millisToPosix utcMillis, zone = Time.utc }
