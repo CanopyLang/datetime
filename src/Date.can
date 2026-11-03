@@ -35,6 +35,8 @@ module Date exposing
     , startOfYear
     , endOfYear
     , startOfWeek
+    , monthToNumber
+    , numberToMonth
     )
 
 
@@ -70,6 +72,9 @@ N days is just adding N to the integer.
 
 # Boundaries
 @docs startOfMonth, endOfMonth, startOfYear, endOfYear, startOfWeek
+
+# Months
+@docs monthToNumber, numberToMonth
 
 -}
 
@@ -127,6 +132,11 @@ civilToRataDie y m d =
     era * 146097 + doe - 719468
 
 
+{-| Convert a `Time.Month` to its calendar number (Jan = 1 .. Dec = 12).
+
+    monthToNumber Time.Mar == 3
+
+-}
 monthToNumber : Time.Month -> Int
 monthToNumber m =
     case m of
@@ -144,6 +154,16 @@ monthToNumber m =
         Time.Dec -> 12
 
 
+{-| Convert a calendar month number (1 = Jan .. 12 = Dec) to a
+`Time.Month`. Numbers outside 1-12 are clamped: anything below 1 gives
+`Time.Jan` and anything above 12 gives `Time.Dec`. Validate first when
+an out-of-range number must be rejected rather than clamped.
+
+    numberToMonth 3 == Time.Mar
+    numberToMonth 0 == Time.Jan
+    numberToMonth 13 == Time.Dec
+
+-}
 numberToMonth : Int -> Time.Month
 numberToMonth n =
     case n of
@@ -158,7 +178,7 @@ numberToMonth n =
         9  -> Time.Sep
         10 -> Time.Oct
         11 -> Time.Nov
-        _  -> Time.Dec
+        _  -> if n < 1 then Time.Jan else Time.Dec
 
 
 {-| Check if a given year is a leap year. -}

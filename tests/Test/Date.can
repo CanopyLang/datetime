@@ -36,6 +36,7 @@ tests =
         , rataDieTests
         , clampedTests
         , edgeCaseTests
+        , monthNumberTests
         ]
 
 
@@ -559,6 +560,14 @@ leapYearTests =
         , test "1900 is not leap" <|
             \() ->
                 Expect.false "1900 is not leap" (Date.isLeapYear (Date.fromCalendarDateClamped 1900 Time.Jan 1))
+        , test "1600 and 2400 are leap (400-year rule)" <|
+            \() ->
+                Expect.equal [ True, True ]
+                    (List.map (\y -> Date.isLeapYear (Date.fromCalendarDateClamped y Time.Jan 1)) [ 1600, 2400 ])
+        , test "1800 and 2100 are not leap (century rule)" <|
+            \() ->
+                Expect.equal [ False, False ]
+                    (List.map (\y -> Date.isLeapYear (Date.fromCalendarDateClamped y Time.Jan 1)) [ 1800, 2100 ])
         ]
 
 
@@ -571,6 +580,13 @@ weekdayTests =
         , test "2026-03-02 is Monday" <|
             \() ->
                 Expect.equal Time.Mon (Date.weekday (Date.fromCalendarDateClamped 2026 Time.Mar 2))
+        , test "2024 holidays fall on the right weekday" <|
+            \() ->
+                Expect.equal [ Time.Thu, Time.Thu, Time.Wed ]
+                    [ Date.weekday (Date.fromCalendarDateClamped 2024 Time.Mar 14)
+                    , Date.weekday (Date.fromCalendarDateClamped 2024 Time.Jul 4)
+                    , Date.weekday (Date.fromCalendarDateClamped 2024 Time.Dec 25)
+                    ]
         , test "2024-01-01 is Monday" <|
             \() ->
                 Expect.equal Time.Mon (Date.weekday (Date.fromCalendarDateClamped 2024 Time.Jan 1))
@@ -733,6 +749,9 @@ edgeCaseTests =
                     d = Date.fromCalendarDateClamped 1 Time.Jan 1
                 in
                 Expect.equal 1 (Date.year d)
+        , test "year 1 pads to four digits in ISO" <|
+            \() ->
+                Expect.equal "0001-01-01" (Date.toIsoString (Date.fromCalendarDateClamped 1 Time.Jan 1))
         , test "year 2000 Dec 31" <|
             \() ->
                 let
@@ -751,6 +770,26 @@ edgeCaseTests =
                     d = Date.fromCalendarDateClamped 2026 Time.Jan 1
                 in
                 Expect.equal 2036 (Date.year (Date.addMonths 120 d))
+        ]
+
+
+monthNumberTests : Test
+monthNumberTests =
+    describe "monthToNumber / numberToMonth"
+        [ test "monthToNumber Jan is 1" <|
+            \() -> Expect.equal 1 (Date.monthToNumber Time.Jan)
+        , test "monthToNumber Dec is 12" <|
+            \() -> Expect.equal 12 (Date.monthToNumber Time.Dec)
+        , test "numberToMonth 3 is Mar" <|
+            \() -> Expect.equal Time.Mar (Date.numberToMonth 3)
+        , test "round trip 1..12" <|
+            \() ->
+                Expect.equal (List.range 1 12)
+                    (List.map (Date.numberToMonth >> Date.monthToNumber) (List.range 1 12))
+        , test "numberToMonth clamps below 1 to Jan" <|
+            \() -> Expect.equal Time.Jan (Date.numberToMonth 0)
+        , test "numberToMonth clamps above 12 to Dec" <|
+            \() -> Expect.equal Time.Dec (Date.numberToMonth 13)
         ]
 
 
