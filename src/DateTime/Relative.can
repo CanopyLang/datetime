@@ -2,7 +2,9 @@ module DateTime.Relative exposing
     ( format
     , defaultRelativeOptions
     , autoFormat
+    , formatEnglish
     , since
+    , short
     , RelativeOptions
     , NumericStyle(..)
     , RelativeStyle(..)
@@ -12,10 +14,16 @@ module DateTime.Relative exposing
 
 {-| Relative time formatting: "3 hours ago", "in 2 days", "yesterday".
 
-Uses the browser's `Intl.RelativeTimeFormat` API for locale-aware output.
+`format` and `autoFormat` use the host's `Intl.RelativeTimeFormat` API for
+locale-aware output. When the host has no `Intl.RelativeTimeFormat` (Hermes, the
+engine behind `canopy/native`, ships `Intl` without it) or rejects the locale,
+they fall back to `formatEnglish`, so they never return an empty string.
+
+`formatEnglish` and `short` are pure Canopy (no Intl, no Task), so they give the
+same output on every target.
 
 # Format
-@docs format, autoFormat
+@docs format, autoFormat, formatEnglish, short
 
 # Compute
 @docs since
@@ -29,6 +37,8 @@ Uses the browser's `Intl.RelativeTimeFormat` API for locale-aware output.
 import Basics exposing (..)
 import DateTime exposing (DateTime)
 import Duration exposing (Duration)
+import Maybe exposing (Maybe(..))
+import String exposing (String)
 import Task exposing (Task)
 import Time
 
@@ -89,6 +99,9 @@ unit (truncated) for display.
     format { defaultRelativeOptions | numeric = Auto } Days (Duration.days -1)
     -- Task.succeed "yesterday"
 
+When the host has no `Intl.RelativeTimeFormat`, or rejects `opts.locale`, the
+result is `formatEnglish opts.numeric opts.style unit duration` instead.
+
 -}
 format : RelativeOptions -> Unit -> Duration -> Task x String
 format opts unit duration =
@@ -98,7 +111,49 @@ format opts unit duration =
         numericStr = numericStyleToString opts.numeric
         styleStr = relativeStyleToString opts.style
     in
-    Task.succeed (RelativeFFI.formatRelative opts.locale numericStr styleStr value unitStr)
+    Task.succeed
+        (case RelativeFFI.formatRelative opts.locale numericStr styleStr value unitStr of
+            Just formatted ->
+                formatted
+
+            Nothing ->
+                formatEnglish opts.numeric opts.style unit duration
+        )
+
+
+{-| Format a Duration as English relative time without Intl. The output matches
+`Intl.RelativeTimeFormat` for the `"en"` locale (CLDR), for every
+`NumericStyle` and `RelativeStyle`:
+
+    formatEnglish Always RelativeLong Hours (Duration.hours -3)
+    -- "3 hours ago"
+
+    formatEnglish Always RelativeShort Minutes (Duration.minutes 5)
+    -- "in 5 min."
+
+    formatEnglish Always RelativeNarrow Hours (Duration.hours -3)
+    -- "3h ago"
+
+    formatEnglish Auto RelativeLong Days (Duration.days -1)
+    -- "yesterday"
+
+The Duration is truncated to the Unit, like `format`. Zero counts as future
+(`"in 0 hours"`), as Intl does. This is pure and synchronous, and it is what
+`format` returns on hosts without `Intl.RelativeTimeFormat`.
+
+-}
+formatEnglish : NumericStyle -> RelativeStyle -> Unit -> Duration -> String
+formatEnglish numeric style unit duration =
+    let
+        value =
+            durationToUnit unit duration
+    in
+    case ( numeric, englishAutoPhrase style unit value ) of
+        ( Auto, Just phrase ) ->
+            phrase
+
+        _ ->
+            englishNumeric style unit value
 
 
 {-| Automatically choose the best unit for display based on the
@@ -130,6 +185,182 @@ target DateTime.
 since : DateTime -> DateTime -> Duration
 since ref target =
     DateTime.diff ref target
+
+
+
+{-| A compact English relative-time label for a past instant, measured from
+`now`: `"just now"` (under a minute), `"5m ago"`, `"3h ago"`, `"2d ago"`.
+
+    short now added
+    -- "5m ago" when added is five minutes before now
+
+Units truncate (59 minutes is `"59m ago"`, 60 minutes is `"1h ago"`). The
+result is `""` when the instant is non-positive (an unstamped value such as
+`Time.millisToPosix 0`) or lies after `now` (clock skew), so the caller can
+render it unconditionally.
+
+This is pure and synchronous: get `now` from `Time.now` and pass it in. Use
+`autoFormat` instead when you need locale-aware output.
+
+-}
+short : Time.Posix -> Time.Posix -> String
+short now instant =
+    let
+        nowMs =
+            Time.posixToMillis now
+
+        thenMs =
+            Time.posixToMillis instant
+
+        delta =
+            nowMs - thenMs
+    in
+    if thenMs <= 0 || delta < 0 then
+        ""
+
+    else if delta < 60000 then
+        "just now"
+
+    else if delta < 3600000 then
+        String.fromInt (delta // 60000) ++ "m ago"
+
+    else if delta < 86400000 then
+        String.fromInt (delta // 3600000) ++ "h ago"
+
+    else
+        String.fromInt (delta // 86400000) ++ "d ago"
+
+
+
+-- INTERNAL: English (CLDR "en") fallback
+
+
+{-| The `numeric: "auto"` phrase for -1, 0 and 1, where CLDR "en" has one. -}
+englishAutoPhrase : RelativeStyle -> Unit -> Int -> Maybe String
+englishAutoPhrase style unit value =
+    let
+        calendar noun =
+            if value == -1 then
+                Just ("last " ++ noun)
+
+            else if value == 0 then
+                Just ("this " ++ noun)
+
+            else if value == 1 then
+                Just ("next " ++ noun)
+
+            else
+                Nothing
+
+        abbreviated long abbr =
+            case style of
+                RelativeLong ->
+                    long
+
+                _ ->
+                    abbr
+    in
+    case unit of
+        Years ->
+            calendar (abbreviated "year" "yr.")
+
+        Quarters ->
+            calendar (abbreviated "quarter" "qtr.")
+
+        Months ->
+            calendar (abbreviated "month" "mo.")
+
+        Weeks ->
+            calendar (abbreviated "week" "wk.")
+
+        Days ->
+            if value == -1 then
+                Just "yesterday"
+
+            else if value == 0 then
+                Just "today"
+
+            else if value == 1 then
+                Just "tomorrow"
+
+            else
+                Nothing
+
+        Hours ->
+            if value == 0 then Just "this hour" else Nothing
+
+        Minutes ->
+            if value == 0 then Just "this minute" else Nothing
+
+        Seconds ->
+            if value == 0 then Just "now" else Nothing
+
+
+{-| `"in 3 hours"` / `"3 hours ago"` and their short and narrow forms. -}
+englishNumeric : RelativeStyle -> Unit -> Int -> String
+englishNumeric style unit value =
+    let
+        count =
+            Basics.abs value
+
+        quantity =
+            case style of
+                RelativeNarrow ->
+                    groupThousands count ++ englishNarrowSuffix unit
+
+                _ ->
+                    groupThousands count ++ " " ++ englishUnitLabel style unit (count == 1)
+    in
+    if value < 0 then
+        quantity ++ " ago"
+
+    else
+        "in " ++ quantity
+
+
+englishUnitLabel : RelativeStyle -> Unit -> Bool -> String
+englishUnitLabel style unit singular =
+    let
+        plural word =
+            if singular then word else word ++ "s"
+    in
+    case style of
+        RelativeLong ->
+            plural (unitToString unit)
+
+        _ ->
+            case unit of
+                Years -> "yr."
+                Quarters -> if singular then "qtr." else "qtrs."
+                Months -> "mo."
+                Weeks -> "wk."
+                Days -> plural "day"
+                Hours -> "hr."
+                Minutes -> "min."
+                Seconds -> "sec."
+
+
+englishNarrowSuffix : Unit -> String
+englishNarrowSuffix unit =
+    case unit of
+        Years -> "y"
+        Quarters -> "q"
+        Months -> "mo"
+        Weeks -> "w"
+        Days -> "d"
+        Hours -> "h"
+        Minutes -> "m"
+        Seconds -> "s"
+
+
+{-| `1234567` -> `"1,234,567"`, as Intl's "en" number grouping. Non-negative input. -}
+groupThousands : Int -> String
+groupThousands n =
+    if n < 1000 then
+        String.fromInt n
+
+    else
+        groupThousands (n // 1000) ++ "," ++ String.padLeft 3 '0' (String.fromInt (Basics.modBy 1000 n))
 
 
 

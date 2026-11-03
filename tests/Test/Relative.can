@@ -30,6 +30,10 @@ tests =
         , unitTests
         , formatTests
         , autoFormatTests
+        , shortTests
+        , formatEnglishTests
+        , intlParityTests
+        , fallbackTests
         ]
 
 
@@ -190,3 +194,165 @@ autoFormatTests =
                 |> Task.map (\result ->
                     Expect.true "non-empty" (String.length result > 0)))
         ]
+
+
+shortTests : Test
+shortTests =
+    let
+        minute = 60000
+        hour = 3600000
+        day = 86400000
+        label nowMs thenMs = Relative.short (Time.millisToPosix nowMs) (Time.millisToPosix thenMs)
+    in
+    describe "short"
+        [ test "under a minute is \"just now\"" <|
+            \() -> Expect.equal "just now" (label (10 * minute) (10 * minute - 30000))
+        , test "the same instant is \"just now\"" <|
+            \() -> Expect.equal "just now" (label (10 * minute) (10 * minute))
+        , test "minutes ago" <|
+            \() -> Expect.equal "5m ago" (label (10 * hour) (10 * hour - 5 * minute))
+        , test "59 minutes truncates to minutes" <|
+            \() -> Expect.equal "59m ago" (label (10 * hour) (10 * hour - hour + 1))
+        , test "exactly one hour reads in hours" <|
+            \() -> Expect.equal "1h ago" (label (5 * day) (5 * day - hour))
+        , test "hours ago" <|
+            \() -> Expect.equal "3h ago" (label (10 * day) (10 * day - 3 * hour))
+        , test "days ago" <|
+            \() -> Expect.equal "2d ago" (label (30 * day) (28 * day))
+        , test "an unstamped instant (epoch 0) is blank" <|
+            \() -> Expect.equal "" (label (10 * hour) 0)
+        , test "a negative instant is blank" <|
+            \() -> Expect.equal "" (label (10 * hour) (-5))
+        , test "clock skew (instant after now) is blank" <|
+            \() -> Expect.equal "" (label (10 * hour) (11 * hour))
+        ]
+
+
+formatEnglishTests : Test
+formatEnglishTests =
+    let
+        en = Relative.formatEnglish
+    in
+    describe "formatEnglish"
+        [ test "long past" <|
+            \() -> Expect.equal "3 hours ago" (en Always RelativeLong Hours (Duration.hours -3))
+        , test "long future" <|
+            \() -> Expect.equal "in 2 days" (en Always RelativeLong Days (Duration.days 2))
+        , test "long singular" <|
+            \() -> Expect.equal "1 minute ago" (en Always RelativeLong Minutes (Duration.minutes -1))
+        , test "zero counts as future" <|
+            \() -> Expect.equal "in 0 hours" (en Always RelativeLong Hours (Duration.minutes 30))
+        , test "short abbreviations" <|
+            \() -> Expect.equal "in 5 min." (en Always RelativeShort Minutes (Duration.minutes 5))
+        , test "short plural quarter" <|
+            \() -> Expect.equal "2 qtrs. ago" (en Always RelativeShort Quarters (Duration.days -180))
+        , test "short day keeps the word" <|
+            \() -> Expect.equal "3 days ago" (en Always RelativeShort Days (Duration.days -3))
+        , test "narrow" <|
+            \() -> Expect.equal "3h ago" (en Always RelativeNarrow Hours (Duration.hours -3))
+        , test "narrow month" <|
+            \() -> Expect.equal "in 2mo" (en Always RelativeNarrow Months (Duration.days 60))
+        , test "auto yesterday" <|
+            \() -> Expect.equal "yesterday" (en Auto RelativeLong Days (Duration.days -1))
+        , test "auto today" <|
+            \() -> Expect.equal "today" (en Auto RelativeNarrow Days (Duration.hours 5))
+        , test "auto tomorrow" <|
+            \() -> Expect.equal "tomorrow" (en Auto RelativeShort Days (Duration.days 1))
+        , test "auto last year (long)" <|
+            \() -> Expect.equal "last year" (en Auto RelativeLong Years (Duration.days -365))
+        , test "auto next week (short)" <|
+            \() -> Expect.equal "next wk." (en Auto RelativeShort Weeks (Duration.days 7))
+        , test "auto this hour" <|
+            \() -> Expect.equal "this hour" (en Auto RelativeLong Hours (Duration.minutes -10))
+        , test "auto now" <|
+            \() -> Expect.equal "now" (en Auto RelativeLong Seconds (Duration.milliseconds 400))
+        , test "auto keeps numbers beyond +-1" <|
+            \() -> Expect.equal "3 days ago" (en Auto RelativeLong Days (Duration.days -3))
+        , test "auto hour has no phrase for -1" <|
+            \() -> Expect.equal "1 hour ago" (en Auto RelativeLong Hours (Duration.hours -1))
+        , test "thousands are grouped" <|
+            \() -> Expect.equal "in 1,000 days" (en Always RelativeLong Days (Duration.days 1000))
+        , test "millions are grouped with zero padding" <|
+            \() -> Expect.equal "1,000,005 seconds ago" (en Always RelativeLong Seconds (Duration.seconds -1000005))
+        ]
+
+
+{-| Cross-check: under Node the FFI path uses the real Intl.RelativeTimeFormat,
+so `format` with "en-US" must equal the pure `formatEnglish` for every unit,
+style and numeric mode. This pins the fallback to CLDR, not to our guess.
+-}
+intlParityTests : Test
+intlParityTests =
+    let
+        cases =
+            [ ( Years, Duration.days 365 ), ( Quarters, Duration.days 90 ), ( Months, Duration.days 30 )
+            , ( Weeks, Duration.days 7 ), ( Days, Duration.days 1 ), ( Hours, Duration.hours 1 )
+            , ( Minutes, Duration.minutes 1 ), ( Seconds, Duration.seconds 1 )
+            ]
+
+        multipliers =
+            [ -3, -1, 0, 1, 2 ]
+
+        styles =
+            [ RelativeLong, RelativeShort, RelativeNarrow ]
+
+        numerics =
+            [ Always, Auto ]
+
+        one numeric style ( unit, base ) k =
+            let
+                duration = Duration.scale k base
+                opts = { defaultOpts | numeric = numeric, style = style }
+            in
+            asyncTest (numericName numeric ++ " " ++ styleName style ++ " " ++ unitName unit ++ " x" ++ String.fromInt k)
+                (Relative.format opts unit duration
+                    |> Task.map (\viaIntl -> Expect.equal viaIntl (Relative.formatEnglish numeric style unit duration)))
+    in
+    describe "formatEnglish matches Intl en-US"
+        (List.concatMap
+            (\numeric ->
+                List.concatMap
+                    (\style ->
+                        List.concatMap (\c -> List.map (one numeric style c) multipliers) cases
+                    )
+                    styles
+            )
+            numerics
+        )
+
+
+fallbackTests : Test
+fallbackTests =
+    describe "format fallback"
+        [ asyncTest "a locale Intl rejects falls back to English, never \"\""
+            (Relative.format { defaultOpts | locale = "not a locale!" } Hours (Duration.hours -3)
+                |> Task.map (Expect.equal "3 hours ago"))
+        ]
+
+
+unitName : Unit -> String
+unitName unit =
+    case unit of
+        Years -> "years"
+        Quarters -> "quarters"
+        Months -> "months"
+        Weeks -> "weeks"
+        Days -> "days"
+        Hours -> "hours"
+        Minutes -> "minutes"
+        Seconds -> "seconds"
+
+
+numericName : NumericStyle -> String
+numericName numeric =
+    case numeric of
+        Always -> "always"
+        Auto -> "auto"
+
+
+styleName : RelativeStyle -> String
+styleName style =
+    case style of
+        RelativeLong -> "long"
+        RelativeShort -> "short"
+        RelativeNarrow -> "narrow"
